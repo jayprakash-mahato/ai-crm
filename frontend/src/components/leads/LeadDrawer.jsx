@@ -401,6 +401,22 @@ function LeadDrawerContent({
                 <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-brand-600" />
                 <p className="text-sm text-ink"><span className="font-medium">Next best action: </span>{summary.nextBestAction}</p>
               </div>
+              <div className="grid gap-3 sm:grid-cols-2">
+                <SummaryEvidenceList
+                  title="Risk factors"
+                  items={summary.riskFactors}
+                  icon={AlertCircle}
+                  emptyMessage="No specific risks identified from the available records."
+                  className="text-rose-700"
+                />
+                <SummaryEvidenceList
+                  title="Positive signals"
+                  items={summary.positiveSignals}
+                  icon={Check}
+                  emptyMessage="No positive signals identified from the available records."
+                  className="text-emerald-700"
+                />
+              </div>
             </div>
           )}
         </section>
@@ -473,6 +489,32 @@ function RelatedRow({ title, detail, pinned }) {
         {pinned && <Pin className="mt-0.5 h-3.5 w-3.5 shrink-0 text-brand-600" />}
       </div>
       {detail && <p className="mt-1 text-xs text-ink-soft">{detail}</p>}
+    </div>
+  );
+}
+
+function SummaryEvidenceList({
+  title,
+  items = [],
+  icon: Icon,
+  emptyMessage,
+  className,
+}) {
+  return (
+    <div className="rounded-xl bg-surface p-3">
+      <h4 className={cn("text-xs font-semibold", className)}>{title}</h4>
+      {items.length > 0 ? (
+        <ul className="mt-2 space-y-1.5">
+          {items.map((item, index) => (
+            <li key={`${title}-${index}`} className="flex items-start gap-1.5 text-xs leading-relaxed text-ink">
+              <Icon className={cn("mt-0.5 h-3.5 w-3.5 shrink-0", className)} />
+              <span>{item}</span>
+            </li>
+          ))}
+        </ul>
+      ) : (
+        <p className="mt-2 text-xs leading-relaxed text-ink-soft">{emptyMessage}</p>
+      )}
     </div>
   );
 }

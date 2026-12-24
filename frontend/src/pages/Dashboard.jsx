@@ -34,6 +34,7 @@ import {
 import { formatDistanceToNow, isValid } from "date-fns";
 import { Button, Card, Input, Skeleton } from "../components/ui";
 import { DashboardKpiCard } from "../components/dashboard/DashboardKpiCard";
+import { SalesInsightsCard } from "../components/dashboard/SalesInsightsCard";
 import { analyticsApi } from "../lib/services";
 import { currency, shortDate } from "../lib/format";
 import { STAGE_STYLES } from "../lib/constants";
@@ -231,6 +232,10 @@ function DashboardSkeleton() {
 
 export default function Dashboard() {
   const { user } = useAuth();
+  const workspaceId =
+    typeof user?.ownerId === "object"
+      ? user.ownerId?._id
+      : user?.ownerId || user?._id;
   const [dateRange, setDateRange] = useState(initialDateRange);
   const [draftRange, setDraftRange] = useState(initialDateRange);
   const [data, setData] = useState(null);
@@ -350,6 +355,11 @@ export default function Dashboard() {
               <DashboardKpiCard key={item.label} {...item} />
             ))}
           </div>
+
+          <SalesInsightsCard
+            key={workspaceId || "missing-workspace"}
+            workspaceId={workspaceId}
+          />
 
           <div className="grid gap-5 xl:grid-cols-2">
             <Card className="min-w-0 p-5 sm:p-6">

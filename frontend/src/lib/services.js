@@ -4,15 +4,39 @@ import api from "./api";
 import {
   mockUser,
   mockAiStatus,
-  mockAiSummary,
-  mockAiEmail,
-  mockAiInsights,
 } from "./mockData";
 
 const clone = (d) => JSON.parse(JSON.stringify(d));
 // Resolve like a network call would: a short delay + a fresh copy of the data.
 const reply = (data, ms = 250) =>
   new Promise((resolve) => setTimeout(() => resolve(clone(data)), ms));
+const SALES_INSIGHTS_CACHE_MS = 60 * 1000;
+const salesInsightsCache = new Map();
+const pendingSalesInsights = new Map();
+
+const requestSalesInsights = async (workspaceKey) => {
+  const cached = salesInsightsCache.get(workspaceKey);
+  if (cached && cached.expiresAt > Date.now()) return clone(cached.response);
+
+  const pending = pendingSalesInsights.get(workspaceKey);
+  if (pending) return pending;
+
+  const request = api.post("/ai/sales-insights").then((response) => {
+    salesInsightsCache.set(workspaceKey, {
+      response,
+      expiresAt: Date.now() + SALES_INSIGHTS_CACHE_MS,
+    });
+    return response;
+  });
+  pendingSalesInsights.set(workspaceKey, request);
+  try {
+    return await request;
+  } finally {
+    if (pendingSalesInsights.get(workspaceKey) === request) {
+      pendingSalesInsights.delete(workspaceKey);
+    }
+  }
+};
 
 /* ── Auth ───────────────────────────────────────────────────────────── */
 export const authApi = {
@@ -207,19 +231,17 @@ function taskPayload(data) {
   };
 }
 
-/* ── AI (canned mock responses) ─────────────────────────────────────── */
+/* ── AI ──────────────────────────────────────────────────────────────── */
 export const aiApi = {
   // status: () => api.get("/ai/status"),
   status: () => reply(mockAiStatus),
 
-  // leadSummary: (data) => api.post("/ai/lead-summary", data),
-  leadSummary: () => reply(mockAiSummary, 800),
+  leadSummary: (data) => api.post("/ai/lead-summary", data),
 
-  // generateEmail: (data) => api.post("/ai/generate-email", data),
-  generateEmail: () => reply(mockAiEmail, 900),
+  generateEmail: (data) => api.post("/ai/generate-email", data),
 
-  // salesInsights: (data) => api.post("/ai/sales-insights", data),
-  salesInsights: () => reply(mockAiInsights, 900),
+  salesInsights: (workspaceKey = "workspace") =>
+    requestSalesInsights(String(workspaceKey)),
 };
 
 /* ── Analytics ──────────────────────────────────────────────────────────── */

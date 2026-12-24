@@ -6,8 +6,12 @@ import app from "../app.js";
 import { env } from "../config/env.js";
 import { REFRESH_TOKEN_COOKIE } from "../config/auth.js";
 import { RefreshToken } from "../models/RefreshToken.js";
+import { Activity } from "../models/Activity.js";
+import { Lead } from "../models/Lead.js";
+import { Task } from "../models/Task.js";
 import { User } from "../models/User.js";
 import { createHash } from "node:crypto";
+import { getTenantSalesMetrics } from "../services/sales-insights.service.js";
 
 const testMongoUri = process.env.TEST_MONGO_URI;
 if (testMongoUri) {
@@ -208,6 +212,73 @@ test(
       "content-type": "application/json",
     };
 
+    const invalidLeadSummaryId = await fetch(
+      `${baseUrl}/api/ai/lead-summary`,
+      {
+        method: "POST",
+        headers: workspaceUserHeaders,
+        body: JSON.stringify({ leadId: "not-an-object-id" }),
+      },
+    );
+    assert.equal(invalidLeadSummaryId.status, 400);
+    const invalidEmailPurpose = await fetch(
+      `${baseUrl}/api/ai/generate-email`,
+      {
+        method: "POST",
+        headers: workspaceUserHeaders,
+        body: JSON.stringify({
+          leadId: "0123456789abcdef01234567",
+          purpose: "Sales pitch",
+          tone: "Friendly",
+        }),
+      },
+    );
+    assert.equal(invalidEmailPurpose.status, 400);
+    const invalidEmailTone = await fetch(
+      `${baseUrl}/api/ai/generate-email`,
+      {
+        method: "POST",
+        headers: workspaceUserHeaders,
+        body: JSON.stringify({
+          leadId: "0123456789abcdef01234567",
+          purpose: "Follow-up",
+          tone: "Casual",
+        }),
+      },
+    );
+    assert.equal(invalidEmailTone.status, 400);
+
+    const invalidAiSchema = await fetch(
+      `${baseUrl}/api/ai/generate-structured`,
+      {
+        method: "POST",
+        headers: workspaceUserHeaders,
+        body: JSON.stringify({
+          prompt: "Return an object",
+          schema: { type: "object", $ref: "https://example.invalid/schema" },
+        }),
+      },
+    );
+    assert.equal(invalidAiSchema.status, 400);
+    if (!env.geminiApiKey) {
+      const missingGeminiConfiguration = await fetch(
+        `${baseUrl}/api/ai/generate-structured`,
+        {
+          method: "POST",
+          headers: workspaceUserHeaders,
+          body: JSON.stringify({
+            prompt: "Return an object",
+            schema: {
+              type: "object",
+              properties: { result: { type: "string" } },
+              required: ["result"],
+            },
+          }),
+        },
+      );
+      assert.equal(missingGeminiConfiguration.status, 503);
+    }
+
     const userCanListAssignees = await fetch(
       `${baseUrl}/api/users/assignees`,
       { headers: workspaceUserHeaders },
@@ -276,6 +347,116 @@ test(
     assert.equal(createdLead.status, 201);
     const createdLeadBody = await createdLead.json();
     assert.equal(createdLeadBody.lead.ownerId, registeredBody.user._id);
+    const initialSalesMetrics = await getTenantSalesMetrics(
+      new mongoose.Types.ObjectId(registeredBody.user._id),
+    );
+    assert.equal(initialSalesMetrics.totalLeads, 1);
+    assert.equal(initialSalesMetrics.leadConversionRate, 0);
+    assert.deepEqual(initialSalesMetrics.pipelineStageDistribution[0], {
+      stage: "New",
+      count: 1,
+      value: 0,
+    });
+    assert.equal(initialSalesMetrics.openDealValues.total, 0);
+    assert.equal(initialSalesMetrics.overdueFollowUpTasks, 0);
+    assert.ok(initialSalesMetrics.recentActivity.total >= 1);
+    assert.equal("name" in initialSalesMetrics.leadSources[0], false);
+    const metricsOwnerId = new mongoose.Types.ObjectId(
+      registeredBody.user._id,
+    );
+    const metricFixtureLeads = await Lead.create([
+      {
+        ownerId: metricsOwnerId,
+        createdBy: metricsOwnerId,
+        updatedBy: metricsOwnerId,
+        name: "Metrics Won Fixture",
+        status: "Won",
+        source: "Referral",
+        value: 300,
+      },
+      {
+        ownerId: metricsOwnerId,
+        createdBy: metricsOwnerId,
+        updatedBy: metricsOwnerId,
+        name: "Metrics Lost Fixture",
+        status: "Lost",
+        source: "Other",
+        value: 100,
+      },
+      {
+        ownerId: metricsOwnerId,
+        createdBy: metricsOwnerId,
+        updatedBy: metricsOwnerId,
+        name: "Metrics Open Fixture",
+        status: "Qualified",
+        source: "Website",
+        value: 500,
+      },
+    ]);
+    try {
+      const metricTask = await Task.create({
+        ownerId: metricsOwnerId,
+        createdBy: metricsOwnerId,
+        title: "Metrics overdue fixture",
+        status: "Open",
+        dueDate: new Date(Date.now() - 24 * 60 * 60 * 1000),
+        leadId: metricFixtureLeads[2]._id,
+      });
+      await Activity.create({
+        ownerId: metricsOwnerId,
+        actorId: metricsOwnerId,
+        entityType: "lead",
+        entityId: metricFixtureLeads[0]._id,
+        action: "metrics_fixture",
+        summary: "Aggregation test fixture",
+      });
+
+      const populatedSalesMetrics = await getTenantSalesMetrics(metricsOwnerId);
+      assert.equal(populatedSalesMetrics.totalLeads, 4);
+      assert.equal(populatedSalesMetrics.leadConversionRate, 25);
+      assert.deepEqual(populatedSalesMetrics.wonDeals, {
+        count: 1,
+        value: 300,
+      });
+      assert.deepEqual(populatedSalesMetrics.lostDeals, {
+        count: 1,
+        value: 100,
+      });
+      assert.equal(populatedSalesMetrics.openDealValues.total, 500);
+      assert.equal(populatedSalesMetrics.overdueFollowUpTasks, 1);
+      assert.ok(
+        populatedSalesMetrics.recentActivity.breakdown.some(
+          (item) =>
+            item.action === "metrics_fixture" &&
+            item.entityType === "lead" &&
+            item.count === 1,
+        ),
+      );
+      assert.ok(
+        populatedSalesMetrics.leadSources.some(
+          (source) => source.source === "Referral" && source.count === 1,
+        ),
+      );
+      await metricTask.deleteOne();
+    } finally {
+      await Promise.all([
+        Lead.deleteMany({
+          _id: { $in: metricFixtureLeads.map((lead) => lead._id) },
+        }),
+        Task.deleteMany({ leadId: { $in: metricFixtureLeads.map((lead) => lead._id) } }),
+        Activity.deleteMany({
+          entityId: { $in: metricFixtureLeads.map((lead) => lead._id) },
+          action: "metrics_fixture",
+        }),
+      ]);
+    }
+    if (!env.geminiApiKey) {
+      const ownerSalesInsights = await fetch(
+        `${baseUrl}/api/ai/sales-insights`,
+        { method: "POST", headers: ownerHeaders },
+      );
+      assert.equal(ownerSalesInsights.status, 503);
+    }
     const ownerLeadList = await fetch(`${baseUrl}/api/leads`, {
       headers: ownerHeaders,
     });
@@ -860,6 +1041,28 @@ test(
     });
     assert.equal(foreignLead.status, 201);
     const foreignLeadBody = await foreignLead.json();
+    const crossTenantLeadSummary = await fetch(
+      `${baseUrl}/api/ai/lead-summary`,
+      {
+        method: "POST",
+        headers: workspaceUserHeaders,
+        body: JSON.stringify({ leadId: foreignLeadBody.lead._id }),
+      },
+    );
+    assert.equal(crossTenantLeadSummary.status, 404);
+    const crossTenantEmailDraft = await fetch(
+      `${baseUrl}/api/ai/generate-email`,
+      {
+        method: "POST",
+        headers: workspaceUserHeaders,
+        body: JSON.stringify({
+          leadId: foreignLeadBody.lead._id,
+          purpose: "Follow-up",
+          tone: "Friendly",
+        }),
+      },
+    );
+    assert.equal(crossTenantEmailDraft.status, 404);
     const otherOwnerAnalytics = await fetch(
       `${baseUrl}/api/analytics/overview`,
       { headers: { authorization: `Bearer ${otherOwnerToken}` } },

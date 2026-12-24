@@ -40,6 +40,53 @@ test("HTTP routes use the standard success and error envelopes", async () => {
     assert.equal(protectedRoute.status, 401);
     assert.equal((await protectedRoute.json()).success, false);
 
+    const unauthenticatedAiRequest = await fetch(
+      `${baseUrl}/api/ai/generate-structured`,
+      {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          prompt: "Return an object",
+          schema: { type: "object", properties: {} },
+        }),
+      },
+    );
+    assert.equal(unauthenticatedAiRequest.status, 401);
+    assert.equal((await unauthenticatedAiRequest.json()).success, false);
+
+    const unauthenticatedLeadSummary = await fetch(
+      `${baseUrl}/api/ai/lead-summary`,
+      {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ leadId: "0123456789abcdef01234567" }),
+      },
+    );
+    assert.equal(unauthenticatedLeadSummary.status, 401);
+    assert.equal((await unauthenticatedLeadSummary.json()).success, false);
+
+    const unauthenticatedEmailDraft = await fetch(
+      `${baseUrl}/api/ai/generate-email`,
+      {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          leadId: "0123456789abcdef01234567",
+          purpose: "Follow-up",
+          tone: "Friendly",
+        }),
+      },
+    );
+    assert.equal(unauthenticatedEmailDraft.status, 401);
+    assert.equal((await unauthenticatedEmailDraft.json()).success, false);
+
+    const unauthenticatedSalesInsights = await fetch(
+      `${baseUrl}/api/ai/sales-insights`,
+      { method: "POST" },
+    );
+    assert.equal(unauthenticatedSalesInsights.status, 401);
+    assert.equal((await unauthenticatedSalesInsights.json()).success, false);
+
     const missingRoute = await fetch(`${baseUrl}/api/not-a-route`);
     assert.equal(missingRoute.status, 404);
     assert.equal((await missingRoute.json()).success, false);
