@@ -16,7 +16,7 @@ export const LEAD_SOURCES = [
   "Other",
 ];
 
-export const TASK_STATUSES = ["Pending", "In Progress", "Completed"];
+export const TASK_STATUSES = ["Open", "In Progress", "Completed", "Cancelled"];
 export const TASK_PRIORITIES = ["Low", "Medium", "High"];
 
 /** Tailwind class tokens for each lead stage (badge + kanban accents). */
@@ -47,7 +47,9 @@ export const PRIORITY_STYLES = {
 };
 
 export const TASK_STATUS_STYLES = {
+  Open: "bg-slate-100 text-slate-600",
   Pending: "bg-slate-100 text-slate-600",
   "In Progress": "bg-sky-50 text-sky-700",
   Completed: "bg-brand-50 text-brand-700",
+  Cancelled: "bg-slate-100 text-slate-500",
 };

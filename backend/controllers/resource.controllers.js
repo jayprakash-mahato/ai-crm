@@ -141,6 +141,7 @@ export const taskController = createCrudController({
   ],
   references: { leadId: Lead, contactId: Contact, assignedTo: User },
   filters: ["status", "priority", "leadId", "contactId", "assignedTo"],
+  objectIdFilters: ["leadId", "contactId", "assignedTo"],
   enumFilters: { status: TASK_STATUSES, priority: TASK_PRIORITIES },
   searchFields: ["title", "description"],
   sortFields: ["title", "status", "priority", "dueDate", "order", "createdAt", "updatedAt"],

@@ -152,6 +152,8 @@ leadSchema.index({ ownerId: 1, status: 1, order: 1 });
 leadSchema.index({ ownerId: 1, priority: 1, status: 1 });
 leadSchema.index({ ownerId: 1, source: 1, status: 1 });
 leadSchema.index({ ownerId: 1, updatedAt: -1 });
+leadSchema.index({ ownerId: 1, createdAt: -1, status: 1 });
+leadSchema.index({ ownerId: 1, status: 1, value: -1, updatedAt: -1 });
 leadSchema.index({ ownerId: 1, contactId: 1 });
 leadSchema.index({ ownerId: 1, isFavorite: 1 });
 leadSchema.index({ ownerId: 1, tags: 1 });

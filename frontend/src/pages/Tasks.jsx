@@ -3,10 +3,9 @@
  * Grouped timeline view (Overdue → Due Today → Upcoming → No date → Completed),
  * completion progress bar, priority accent bars, and full CRUD.
  */
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { useForm } from "react-hook-form";
 import { toast } from "sonner";
-import { isPast, isToday } from "date-fns";
 import {
   Plus,
   MoreHorizontal,
@@ -19,6 +18,7 @@ import {
   Clock,
   AlertTriangle,
   Building2,
+  UserRound,
 } from "lucide-react";
 
 import { PageHeader } from "../components/common/PageHeader";
@@ -41,8 +41,15 @@ import {
   Spinner,
 } from "../components/ui";
 
-import { tasksApi, mockLeadsApi } from "../lib/services";
-import { shortDate, dateInputValue } from "../lib/format";
+import { contactsApi, leadsApi, tasksApi } from "../lib/services";
+import { shortDate } from "../lib/format";
+import {
+  getTaskCompletion,
+  getTaskGroup,
+  isTaskOverdue,
+  taskDateForDisplay,
+  taskDateKey,
+} from "../lib/taskDates";
 import {
   TASK_STATUSES,
   TASK_PRIORITIES,
@@ -50,6 +57,7 @@ import {
   PRIORITY_STYLES,
 } from "../lib/constants";
 import { cn } from "../lib/utils";
+import { useAuth } from "../context/AuthContext";
 
 // ─── Priority accent bar colours ──────────────────────────────────────────────
 const PRIORITY_BAR = {
@@ -65,35 +73,29 @@ const GROUPS = [
   { key: "upcoming",  label: "Upcoming",     labelClass: "text-ink",        countClass: "bg-surface-muted text-ink-soft" },
   { key: "nodate",    label: "No due date",  labelClass: "text-ink-soft",   countClass: "bg-surface-muted text-ink-soft" },
   { key: "completed", label: "Completed",    labelClass: "text-brand-700",  countClass: "bg-brand-50 text-brand-700" },
+  { key: "cancelled", label: "Cancelled",    labelClass: "text-ink-soft",   countClass: "bg-surface-muted text-ink-soft" },
 ];
 
 // ─── Tab definitions ──────────────────────────────────────────────────────────
 const STATUS_TABS = [
   { value: "all",         label: "All" },
-  { value: "Pending",     label: "Pending" },
+  { value: "Open",        label: "Open" },
   { value: "In Progress", label: "In Progress" },
   { value: "Completed",   label: "Completed" },
+  { value: "Cancelled",   label: "Cancelled" },
 ];
 
-// ─── Helper: is a task overdue (has past dueDate, not completed)? ─────────────
-function isOverdue(task) {
-  if (!task.dueDate || task.status === "Completed") return false;
-  const d = new Date(task.dueDate);
-  return isPast(d) && !isToday(d);
-}
-
-// ─── Helper: assign a task to a group key ────────────────────────────────────
-function groupKey(task) {
-  if (task.status === "Completed") return "completed";
-  if (!task.dueDate) return "nodate";
-  const d = new Date(task.dueDate);
-  if (isToday(d)) return "today";
-  if (isPast(d)) return "overdue";
-  return "upcoming";
-}
-
 // ─── Add / Edit dialog (declared at module level — no component-in-component) ─
-function TaskFormDialog({ open, onClose, task, leads, onSaved }) {
+function TaskFormDialog({
+  open,
+  onClose,
+  task,
+  leads,
+  contacts,
+  associationError,
+  onRetryAssociations,
+  onSaved,
+}) {
   const isEdit = Boolean(task);
 
   const {
@@ -111,14 +113,16 @@ function TaskFormDialog({ open, onClose, task, leads, onSaved }) {
           ? {
               title:       task.title ?? "",
               description: task.description ?? "",
-              dueDate:     dateInputValue(task.dueDate),
-              status:      task.status ?? "Pending",
+              dueDate:     taskDateKey(task.dueDate) ?? "",
+              status:      task.status ?? "Open",
               priority:    task.priority ?? "Medium",
               relatedLead: task.relatedLead?._id ?? "",
+              relatedContact: task.relatedContact?._id ?? "",
             }
           : {
               title: "", description: "", dueDate: "",
-              status: "Pending", priority: "Medium", relatedLead: "",
+              status: "Open", priority: "Medium", relatedLead: "",
+              relatedContact: "",
             }
       );
     }
@@ -127,11 +131,12 @@ function TaskFormDialog({ open, onClose, task, leads, onSaved }) {
   const onSubmit = async (values) => {
     const payload = {
       title:       values.title.trim(),
-      description: values.description?.trim() || undefined,
-      dueDate:     values.dueDate || undefined,
+      description: values.description?.trim() || "",
+      dueDate:     values.dueDate || null,
       status:      values.status,
       priority:    values.priority,
       relatedLead: values.relatedLead || null,
+      relatedContact: values.relatedContact || null,
     };
     try {
       if (isEdit) {
@@ -204,6 +209,25 @@ function TaskFormDialog({ open, onClose, task, leads, onSaved }) {
           </Select>
         </Field>
 
+        <Field label="Linked contact">
+          <Select {...register("relatedContact")}>
+            <option value="">No linked contact</option>
+            {contacts.map((contact) => (
+              <option key={contact._id} value={contact._id}>
+                {contact.name}{contact.company ? ` — ${contact.company}` : ""}
+              </option>
+            ))}
+          </Select>
+        </Field>
+        {associationError && (
+          <div role="alert" className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-rose-50 p-3 text-sm text-rose-700">
+            <span>{associationError}</span>
+            <Button type="button" size="sm" variant="outline" onClick={onRetryAssociations}>
+              Retry linked records
+            </Button>
+          </div>
+        )}
+
         {/* Actions */}
         <div className="flex gap-3 pt-1">
           <Button type="button" variant="outline" className="flex-1" onClick={onClose}>
@@ -219,11 +243,13 @@ function TaskFormDialog({ open, onClose, task, leads, onSaved }) {
 }
 
 // ─── Single task row (module-level component) ─────────────────────────────────
-function TaskRow({ task, onToggle, onEdit, onDelete }) {
+function TaskRow({ task, canDelete, onToggle, onEdit, onDelete }) {
   const done    = task.status === "Completed";
   const inProg  = task.status === "In Progress";
-  const overdue = isOverdue(task);
-  const dueToday = task.dueDate ? isToday(new Date(task.dueDate)) : false;
+  const overdue = isTaskOverdue(task);
+  const dueToday = task.dueDate && getTaskGroup(task) === "today";
+  const parsedDueDate = taskDateForDisplay(task.dueDate);
+  const dueDateLabel = parsedDueDate ? shortDate(parsedDueDate) : "—";
 
   return (
     <div className="group relative flex items-start gap-3 px-5 py-4 transition-colors hover:bg-surface-muted/50">
@@ -239,7 +265,7 @@ function TaskRow({ task, onToggle, onEdit, onDelete }) {
       {/* Status toggle */}
       <button
         onClick={() => onToggle(task)}
-        aria-label={done ? "Mark as pending" : "Mark as completed"}
+        aria-label={done ? "Mark as open" : "Mark as completed"}
         className={cn(
           "mt-0.5 shrink-0 rounded-full p-0.5 transition-colors",
           done
@@ -294,7 +320,7 @@ function TaskRow({ task, onToggle, onEdit, onDelete }) {
               ) : (
                 <Clock className="h-3 w-3" />
               )}
-              {overdue ? `Overdue · ${shortDate(task.dueDate)}` : dueToday ? `Today · ${shortDate(task.dueDate)}` : shortDate(task.dueDate)}
+              {overdue ? `Overdue · ${dueDateLabel}` : dueToday ? `Today · ${dueDateLabel}` : dueDateLabel}
             </span>
           )}
 
@@ -312,7 +338,13 @@ function TaskRow({ task, onToggle, onEdit, onDelete }) {
           {task.relatedLead && (
             <span className="inline-flex items-center gap-1 rounded-lg bg-brand-50 px-2 py-0.5 text-xs font-medium text-brand-700">
               <Building2 className="h-3 w-3" />
-              {task.relatedLead.name}
+              {task.relatedLead.name || "Linked lead"}
+            </span>
+          )}
+          {task.relatedContact && (
+            <span className="inline-flex items-center gap-1 rounded-lg bg-sky-50 px-2 py-0.5 text-xs font-medium text-sky-700">
+              <UserRound className="h-3 w-3" />
+              {task.relatedContact.name || "Linked contact"}
             </span>
           )}
         </div>
@@ -330,9 +362,11 @@ function TaskRow({ task, onToggle, onEdit, onDelete }) {
           <DropdownItem onClick={() => onEdit(task)}>
             <Pencil className="h-4 w-4" /> Edit
           </DropdownItem>
-          <DropdownItem danger onClick={() => onDelete(task)}>
-            <Trash2 className="h-4 w-4" /> Delete
-          </DropdownItem>
+          {canDelete && (
+            <DropdownItem danger onClick={() => onDelete(task)}>
+              <Trash2 className="h-4 w-4" /> Delete
+            </DropdownItem>
+          )}
         </Dropdown>
       </div>
     </div>
@@ -354,22 +388,21 @@ function GroupHeader({ label, count, labelClass, countClass }) {
 }
 
 // ─── Completion progress bar card (module-level) ──────────────────────────────
-function ProgressCard({ completed, total }) {
-  const pct = total > 0 ? Math.round((completed / total) * 100) : 0;
+function ProgressCard({ completed, total, percent }) {
   return (
     <Card className="px-5 py-4">
       <div className="flex items-center justify-between mb-2">
         <span className="text-sm font-medium text-ink">
           {completed} of {total} tasks done
         </span>
-        <span className="text-sm font-semibold text-brand-700">{pct}%</span>
+        <span className="text-sm font-semibold text-brand-700">{percent}%</span>
       </div>
       {/* Track */}
       <div className="h-2 w-full rounded-full bg-surface-muted overflow-hidden">
         {/* Fill — inline style for dynamic width, class for gradient */}
         <div
           className="h-full rounded-full bg-linear-to-r from-brand-400 to-brand-600 transition-all duration-500"
-          style={{ width: `${pct}%` }}
+          style={{ width: `${percent}%` }}
         />
       </div>
     </Card>
@@ -378,9 +411,12 @@ function ProgressCard({ completed, total }) {
 
 // ─── Page ─────────────────────────────────────────────────────────────────────
 export default function Tasks() {
-  // Raw data
   const [tasks, setTasks] = useState(null);
   const [leads, setLeads] = useState([]);
+  const [contacts, setContacts] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState("");
+  const [associationError, setAssociationError] = useState("");
 
   // UI state
   const [tab, setTab] = useState("all");
@@ -388,28 +424,81 @@ export default function Tasks() {
   const [editing, setEditing] = useState(null);
   const [toDelete, setToDelete] = useState(null);
   const [deleting, setDeleting] = useState(false);
+  const { user } = useAuth();
+  const canDelete = user?.role === "owner";
 
   // ── Data loading ─────────────────────────────────────────────────────────
-  const load = () => {
-    setTasks(null);
-    tasksApi.list().then((res) => setTasks(res.tasks)).catch(() => setTasks([]));
-  };
+  const load = useCallback(async () => {
+    setLoading(true);
+    setLoadError("");
+    try {
+      const response = await tasksApi.listAll({
+        sortBy: "dueDate",
+        sortOrder: "asc",
+      });
+      setTasks(response.tasks);
+    } catch (error) {
+      setTasks((current) => current ?? []);
+      setLoadError(error.message || "Could not load tasks");
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  const loadAssociations = useCallback(async () => {
+    setAssociationError("");
+    const [leadResult, contactResult] = await Promise.allSettled([
+      leadsApi.listAll({ sortBy: "name", sortOrder: "asc" }),
+      contactsApi.listAll({ sortBy: "name", sortOrder: "asc" }),
+    ]);
+    const errors = [];
+    if (leadResult.status === "fulfilled") {
+      setLeads(leadResult.value.leads);
+    } else {
+      errors.push(leadResult.reason.message || "Could not load leads");
+    }
+    if (contactResult.status === "fulfilled") {
+      setContacts(contactResult.value.contacts);
+    } else {
+      errors.push(contactResult.reason.message || "Could not load contacts");
+    }
+    if (errors.length) setAssociationError(errors.join(". "));
+  }, []);
 
   useEffect(() => {
-    load();
-    mockLeadsApi.list().then((res) => setLeads(res.leads)).catch(() => {});
-  }, []);
+    let active = true;
+    void Promise.resolve().then(() => {
+      if (!active) return;
+      void load();
+      void loadAssociations();
+    });
+    return () => {
+      active = false;
+    };
+  }, [load, loadAssociations]);
 
   // ── KPI counts ───────────────────────────────────────────────────────────
   const stats = useMemo(() => {
     if (!tasks) return { total: 0, pending: 0, overdue: 0, completed: 0 };
     return {
       total:     tasks.length,
-      pending:   tasks.filter((t) => t.status === "Pending").length,
-      overdue:   tasks.filter(isOverdue).length,
+      pending:   tasks.filter((t) => t.status === "Open" || t.status === "In Progress").length,
+      overdue:   tasks.filter(isTaskOverdue).length,
       completed: tasks.filter((t) => t.status === "Completed").length,
     };
   }, [tasks]);
+  const completion = useMemo(
+    () => getTaskCompletion(tasks || []),
+    [tasks],
+  );
+  const leadById = useMemo(
+    () => new Map(leads.map((lead) => [lead._id, lead])),
+    [leads],
+  );
+  const contactById = useMemo(
+    () => new Map(contacts.map((contact) => [contact._id, contact])),
+    [contacts],
+  );
 
   // ── Tab-filtered list ─────────────────────────────────────────────────────
   const filtered = useMemo(() => {
@@ -424,7 +513,7 @@ export default function Tasks() {
     const map = {};
     GROUPS.forEach((g) => (map[g.key] = []));
     filtered.forEach((t) => {
-      const key = groupKey(t);
+      const key = getTaskGroup(t);
       map[key].push(t);
     });
     // Return only non-empty groups in display order
@@ -445,9 +534,9 @@ export default function Tasks() {
     setFormOpen(true);
   };
 
-  /** Toggle task: Completed ↔ Pending (In Progress tasks also toggle to Completed). */
+  /** Toggle active tasks to complete and completed tasks back to open. */
   const handleToggle = async (task) => {
-    const next = task.status === "Completed" ? "Pending" : "Completed";
+    const next = task.status === "Completed" ? "Open" : "Completed";
     try {
       await tasksApi.update(task._id, { status: next });
       load();
@@ -457,6 +546,7 @@ export default function Tasks() {
   };
 
   const confirmDelete = async () => {
+    if (!toDelete) return;
     setDeleting(true);
     try {
       await tasksApi.remove(toDelete._id);
@@ -483,14 +573,32 @@ export default function Tasks() {
       {/* KPI stat cards */}
       <div className="grid grid-cols-2 gap-4 xl:grid-cols-4">
         <StatCard label="Total tasks"  value={stats.total}     icon={CalendarCheck} />
-        <StatCard label="Pending"      value={stats.pending}   icon={Circle} />
+        <StatCard label="Active"       value={stats.pending}   icon={Circle} />
         <StatCard label="Overdue"      value={stats.overdue}   icon={AlertTriangle} />
         <StatCard label="Completed"    value={stats.completed} icon={CheckCircle2} accent />
       </div>
 
       {/* Completion progress bar */}
       {tasks !== null && (
-        <ProgressCard completed={stats.completed} total={stats.total} />
+        <ProgressCard
+          completed={completion.completed}
+          total={completion.total}
+          percent={completion.percent}
+        />
+      )}
+
+      {loadError && (
+        <div role="alert" className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-rose-200 bg-rose-50 p-3 text-sm text-rose-700">
+          <span>{loadError}</span>
+          <Button type="button" size="sm" variant="outline" onClick={() => void load()} loading={loading}>
+            Retry
+          </Button>
+        </div>
+      )}
+      {loading && tasks !== null && (
+        <div role="status" className="flex items-center gap-2 text-sm text-ink-soft">
+          <Spinner className="p-0" /> Updating tasks…
+        </div>
       )}
 
       {/* Status filter tabs + grouped task list */}
@@ -501,10 +609,17 @@ export default function Tasks() {
         </div>
 
         {/* Body */}
-        {tasks === null ? (
+        {loading && tasks === null ? (
           <div className="flex items-center justify-center py-16">
             <Spinner />
           </div>
+        ) : tasks === null ? (
+          <EmptyState
+            icon={CalendarCheck}
+            title="Tasks unavailable"
+            description="Retry loading your follow-up tasks."
+            action={<Button onClick={() => void load()}>Retry</Button>}
+          />
         ) : filtered.length === 0 ? (
           <EmptyState
             icon={CalendarCheck}
@@ -536,7 +651,16 @@ export default function Tasks() {
                   {group.tasks.map((task) => (
                     <TaskRow
                       key={task._id}
-                      task={task}
+                      task={{
+                        ...task,
+                        relatedLead: task.relatedLead
+                          ? { ...task.relatedLead, ...leadById.get(task.relatedLead._id) }
+                          : null,
+                        relatedContact: task.relatedContact
+                          ? { ...task.relatedContact, ...contactById.get(task.relatedContact._id) }
+                          : null,
+                      }}
+                      canDelete={canDelete}
                       onToggle={handleToggle}
                       onEdit={openEdit}
                       onDelete={setToDelete}
@@ -555,6 +679,9 @@ export default function Tasks() {
         onClose={() => setFormOpen(false)}
         task={editing}
         leads={leads}
+        contacts={contacts}
+        associationError={associationError}
+        onRetryAssociations={() => void loadAssociations()}
         onSaved={load}
       />
 

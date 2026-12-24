@@ -1,33 +1,18 @@
-/* Keep HTTP calls here; only authentication and lead management are connected
-   to the API. Other CRM areas continue to use their existing mock services. */
+/* Keep HTTP calls here and keep mocked AI/profile responses isolated here. */
 
 import api from "./api";
 import {
   mockUser,
-  makeLeads,
-  makeContacts,
-  makeTasks,
   mockAiStatus,
   mockAiSummary,
   mockAiEmail,
   mockAiInsights,
 } from "./mockData";
 
-/* In-memory data still supports mock pages and their related lead selectors. */
-let leads = makeLeads();
-let contacts = makeContacts();
-let tasks = makeTasks();
-
-const uid = () => "id_" + Math.random().toString(36).slice(2, 10);
 const clone = (d) => JSON.parse(JSON.stringify(d));
 // Resolve like a network call would: a short delay + a fresh copy of the data.
 const reply = (data, ms = 250) =>
   new Promise((resolve) => setTimeout(() => resolve(clone(data)), ms));
-
-const leadLite = (id) => {
-  const l = leads.find((x) => x._id === id);
-  return l ? { _id: l._id, name: l.name, company: l.company } : null;
-};
 
 /* ── Auth ───────────────────────────────────────────────────────────── */
 export const authApi = {
@@ -67,10 +52,6 @@ export const leadsApi = {
   export: (params = {}) =>
     api.get("/leads/export", { params, responseType: "blob" }),
   reorder: (updates) => api.patch("/leads/reorder", { updates }),
-};
-
-export const mockLeadsApi = {
-  list: () => reply({ success: true, count: leads.length, leads }),
 };
 
 export const usersApi = {
@@ -172,45 +153,59 @@ function notePayload(data) {
 
 /* ── Tasks ──────────────────────────────────────────────────────────── */
 export const tasksApi = {
-  // list: (params) => api.get("/tasks", { params }),
-  list: () => reply({ success: true, count: tasks.length, tasks }),
-
-  // create: (data) => api.post("/tasks", data),
-  create: (data) => {
-    const task = {
-      _id: uid(),
-      description: "",
-      relatedContact: null,
-      createdAt: new Date().toISOString(),
-      ...data,
-      relatedLead: data.relatedLead ? leadLite(data.relatedLead) : null,
-      completedAt: data.status === "Completed" ? new Date().toISOString() : null,
+  async list(params = {}) {
+    const response = await api.get("/tasks", { params });
+    return { ...response, tasks: response.tasks.map(taskFromApi) };
+  },
+  async listAll(params = {}) {
+    const allTasks = [];
+    let page = 1;
+    let response;
+    do {
+      response = await tasksApi.list({ ...params, page, limit: 100 });
+      allTasks.push(...response.tasks);
+      page += 1;
+    } while (page <= response.pages);
+    return {
+      ...response,
+      count: allTasks.length,
+      total: allTasks.length,
+      tasks: allTasks,
     };
-    tasks = [task, ...tasks];
-    return reply({ success: true, task });
   },
-
-  // update: (id, data) => api.put(`/tasks/${id}`, data),
-  update: (id, data) => {
-    tasks = tasks.map((t) => {
-      if (t._id !== id) return t;
-      const next = { ...t, ...data };
-      if ("relatedLead" in data)
-        next.relatedLead = data.relatedLead ? leadLite(data.relatedLead) : null;
-      if (data.status === "Completed" && !next.completedAt)
-        next.completedAt = new Date().toISOString();
-      if (data.status && data.status !== "Completed") next.completedAt = null;
-      return next;
-    });
-    return reply({ success: true, task: tasks.find((t) => t._id === id) });
+  async get(id) {
+    const response = await api.get(`/tasks/${id}`);
+    return { ...response, task: taskFromApi(response.task) };
   },
-
-  // remove: (id) => api.delete(`/tasks/${id}`),
-  remove: (id) => {
-    tasks = tasks.filter((t) => t._id !== id);
-    return reply({ success: true, message: "Task deleted" });
+  async create(data) {
+    const response = await api.post("/tasks", taskPayload(data));
+    return { ...response, task: taskFromApi(response.task) };
   },
+  async update(id, data) {
+    const response = await api.patch(`/tasks/${id}`, taskPayload(data));
+    return { ...response, task: taskFromApi(response.task) };
+  },
+  remove: (id) => api.delete(`/tasks/${id}`),
 };
+
+function taskFromApi(task) {
+  return {
+    ...task,
+    relatedLead: task.leadId ? { _id: task.leadId } : null,
+    relatedContact: task.contactId ? { _id: task.contactId } : null,
+  };
+}
+
+function taskPayload(data) {
+  const { relatedLead, relatedContact, ...fields } = data;
+  return {
+    ...fields,
+    ...(relatedLead === undefined ? {} : { leadId: relatedLead || null }),
+    ...(relatedContact === undefined
+      ? {}
+      : { contactId: relatedContact || null }),
+  };
+}
 
 /* ── AI (canned mock responses) ─────────────────────────────────────── */
 export const aiApi = {
@@ -227,74 +222,7 @@ export const aiApi = {
   salesInsights: () => reply(mockAiInsights, 900),
 };
 
-/* ── Analytics (computed from the in-memory leads, so the dashboard always
-      matches the Leads/Pipeline pages) ──────────────────────────────────── */
+/* ── Analytics ──────────────────────────────────────────────────────────── */
 export const analyticsApi = {
-  // overview: () => api.get("/analytics/overview"),
-  overview: () => reply(buildOverview()),
+  overview: (params = {}) => api.get("/analytics/overview", { params }),
 };
-
-function buildOverview() {
-  const stages = ["New", "Qualified", "Proposal", "Won", "Lost"];
-  const byStage = Object.fromEntries(stages.map((s) => [s, { count: 0, value: 0 }]));
-  let totalValue = 0;
-  let wonValue = 0;
-
-  for (const l of leads) {
-    const b = byStage[l.status] || (byStage[l.status] = { count: 0, value: 0 });
-    b.count += 1;
-    b.value += l.value || 0;
-    totalValue += l.value || 0;
-    if (l.status === "Won") wonValue += l.value || 0;
-  }
-  const won = byStage.Won.count;
-  const lost = byStage.Lost.count;
-  const closed = won + lost;
-  const conversionRate = closed ? Math.round((won / closed) * 100) : 0;
-
-  // Last 6 months trend from lead createdAt.
-  const labels = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
-  const now = new Date();
-  const months = [];
-  for (let i = 5; i >= 0; i--) {
-    const d = new Date(now.getFullYear(), now.getMonth() - i, 1);
-    months.push({ key: `${d.getFullYear()}-${d.getMonth()}`, label: labels[d.getMonth()] });
-  }
-  const idx = Object.fromEntries(months.map((m, i) => [m.key, i]));
-  const trend = months.map((m) => ({ month: m.label, leads: 0, won: 0 }));
-  for (const l of leads) {
-    const d = new Date(l.createdAt);
-    const key = `${d.getFullYear()}-${d.getMonth()}`;
-    if (idx[key] !== undefined) {
-      trend[idx[key]].leads += 1;
-      if (l.status === "Won") trend[idx[key]].won += l.value || 0;
-    }
-  }
-
-  const recentLeads = [...leads]
-    .sort((a, b) => new Date(b.updatedAt) - new Date(a.updatedAt))
-    .slice(0, 6)
-    .map((l) => ({
-      id: l._id,
-      name: l.name,
-      company: l.company,
-      status: l.status,
-      value: l.value,
-      updatedAt: l.updatedAt,
-    }));
-
-  return {
-    success: true,
-    stats: {
-      revenueWon: wonValue,
-      pipelineValue: totalValue,
-      totalLeads: leads.length,
-      totalContacts: contacts.length,
-      openTasks: tasks.filter((t) => t.status !== "Completed").length,
-      conversionRate,
-    },
-    pipeline: stages.map((s) => ({ stage: s, count: byStage[s].count, value: byStage[s].value })),
-    trend,
-    recentLeads,
-  };
-}

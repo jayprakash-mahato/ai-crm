@@ -248,6 +248,25 @@ test(
       { headers: ownerHeaders },
     );
     assert.equal(ownerAnalytics.status, 200);
+    const emptyAnalyticsBody = await ownerAnalytics.json();
+    assert.deepEqual(emptyAnalyticsBody.stats, {
+      totalLeads: 0,
+      newLeads: 0,
+      wonDeals: 0,
+      lostDeals: 0,
+      pipelineValue: 0,
+      revenueWon: 0,
+    });
+    assert.equal(emptyAnalyticsBody.charts.pipelineEngagement.length, 5);
+    assert.ok(
+      emptyAnalyticsBody.charts.pipelineEngagement.every(
+        (stage) => stage.count === 0 && stage.value === 0,
+      ),
+    );
+    assert.deepEqual(emptyAnalyticsBody.charts.leadsBySource, []);
+    assert.equal(emptyAnalyticsBody.charts.leadTrend.length, 6);
+    assert.equal(emptyAnalyticsBody.charts.revenueTrend.length, 6);
+    assert.ok(Array.isArray(emptyAnalyticsBody.recentActivity));
 
     const createdLead = await fetch(`${baseUrl}/api/leads`, {
       method: "POST",
@@ -608,6 +627,69 @@ test(
     });
     assert.equal(forgedNoteOwnership.status, 400);
 
+    const createTaskResponse = await fetch(`${baseUrl}/api/tasks`, {
+      method: "POST",
+      headers: workspaceUserHeaders,
+      body: JSON.stringify({
+        title: "Call lead about proposal",
+        description: "Confirm the next review date",
+        dueDate: "2026-12-24",
+        status: "Open",
+        priority: "High",
+        leadId: searchLeadOneBody.lead._id,
+        contactId: ownerContactBody.contact._id,
+      }),
+    });
+    assert.equal(createTaskResponse.status, 201);
+    const createdTaskBody = await createTaskResponse.json();
+    assert.equal(createdTaskBody.task.ownerId, registeredBody.user._id);
+    assert.equal(createdTaskBody.task.createdBy, workspaceUserBody.user._id);
+    assert.equal(createdTaskBody.task.dueDate.slice(0, 10), "2026-12-24");
+    assert.equal(createdTaskBody.task.status, "Open");
+    assert.equal(createdTaskBody.task.priority, "High");
+    assert.equal(createdTaskBody.task.leadId, searchLeadOneBody.lead._id);
+    assert.equal(createdTaskBody.task.contactId, ownerContactBody.contact._id);
+    assert.equal(createdTaskBody.task.completedAt, null);
+
+    const completeTaskResponse = await fetch(
+      `${baseUrl}/api/tasks/${createdTaskBody.task._id}`,
+      {
+        method: "PATCH",
+        headers: workspaceUserHeaders,
+        body: JSON.stringify({ status: "Completed" }),
+      },
+    );
+    assert.equal(completeTaskResponse.status, 200);
+    const completedTaskBody = await completeTaskResponse.json();
+    assert.ok(completedTaskBody.task.completedAt);
+
+    const reopenTaskResponse = await fetch(
+      `${baseUrl}/api/tasks/${createdTaskBody.task._id}`,
+      {
+        method: "PATCH",
+        headers: workspaceUserHeaders,
+        body: JSON.stringify({ status: "In Progress" }),
+      },
+    );
+    assert.equal(reopenTaskResponse.status, 200);
+    assert.equal((await reopenTaskResponse.json()).task.completedAt, null);
+
+    const userDeleteTask = await fetch(
+      `${baseUrl}/api/tasks/${createdTaskBody.task._id}`,
+      { method: "DELETE", headers: workspaceUserHeaders },
+    );
+    assert.equal(userDeleteTask.status, 403);
+    const ownerDeleteTask = await fetch(
+      `${baseUrl}/api/tasks/${createdTaskBody.task._id}`,
+      { method: "DELETE", headers: ownerHeaders },
+    );
+    assert.equal(ownerDeleteTask.status, 200);
+    const invalidTaskReferenceFilter = await fetch(
+      `${baseUrl}/api/tasks?leadId=not-an-id`,
+      { headers: ownerHeaders },
+    );
+    assert.equal(invalidTaskReferenceFilter.status, 400);
+
     const invalidStage = await fetch(
       `${baseUrl}/api/leads?stage=NotAStage`,
       { headers: ownerHeaders },
@@ -719,6 +801,31 @@ test(
     const persistedUserMoveBody = await persistedUserMove.json();
     assert.equal(persistedUserMoveBody.lead.stage, "Won");
     assert.equal(persistedUserMoveBody.lead.order, 1);
+    const rangeEnd = new Date().toISOString().slice(0, 10);
+    const rangeStart = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000)
+      .toISOString()
+      .slice(0, 10);
+    const filteredAnalytics = await fetch(
+      `${baseUrl}/api/analytics/overview?startDate=${rangeStart}&endDate=${rangeEnd}`,
+      { headers: ownerHeaders },
+    );
+    assert.equal(filteredAnalytics.status, 200);
+    const filteredAnalyticsBody = await filteredAnalytics.json();
+    assert.ok(filteredAnalyticsBody.stats.totalLeads >= 1);
+    assert.ok(filteredAnalyticsBody.stats.wonDeals >= 1);
+    assert.equal(filteredAnalyticsBody.charts.pipelineEngagement.length, 5);
+    assert.ok(filteredAnalyticsBody.topOpenDeals.length <= 5);
+    assert.ok(Array.isArray(filteredAnalyticsBody.recentActivity));
+    const invalidAnalyticsDate = await fetch(
+      `${baseUrl}/api/analytics/overview?startDate=2026-02-31&endDate=${rangeEnd}`,
+      { headers: ownerHeaders },
+    );
+    assert.equal(invalidAnalyticsDate.status, 400);
+    const reversedAnalyticsRange = await fetch(
+      `${baseUrl}/api/analytics/overview?startDate=2099-01-01&endDate=2098-12-31`,
+      { headers: ownerHeaders },
+    );
+    assert.equal(reversedAnalyticsRange.status, 400);
 
     const unauthenticatedReorder = await fetch(
       `${baseUrl}/api/leads/reorder`,
@@ -753,11 +860,38 @@ test(
     });
     assert.equal(foreignLead.status, 201);
     const foreignLeadBody = await foreignLead.json();
+    const otherOwnerAnalytics = await fetch(
+      `${baseUrl}/api/analytics/overview`,
+      { headers: { authorization: `Bearer ${otherOwnerToken}` } },
+    );
+    assert.equal(otherOwnerAnalytics.status, 200);
+    assert.equal(
+      (await otherOwnerAnalytics.json()).stats.totalLeads,
+      1,
+    );
     const crossTenantRead = await fetch(
       `${baseUrl}/api/leads/${foreignLeadBody.lead._id}`,
       { headers: workspaceUserHeaders },
     );
     assert.equal(crossTenantRead.status, 404);
+    const crossTenantLeadTask = await fetch(`${baseUrl}/api/tasks`, {
+      method: "POST",
+      headers: workspaceUserHeaders,
+      body: JSON.stringify({
+        title: "Cross-workspace lead task",
+        leadId: foreignLeadBody.lead._id,
+      }),
+    });
+    assert.equal(crossTenantLeadTask.status, 404);
+    const crossTenantContactTask = await fetch(`${baseUrl}/api/tasks`, {
+      method: "POST",
+      headers: workspaceUserHeaders,
+      body: JSON.stringify({
+        title: "Cross-workspace contact task",
+        contactId: foreignContactBody.contact._id,
+      }),
+    });
+    assert.equal(crossTenantContactTask.status, 404);
     const foreignNoteResponse = await fetch(`${baseUrl}/api/notes`, {
       method: "POST",
       headers: {
