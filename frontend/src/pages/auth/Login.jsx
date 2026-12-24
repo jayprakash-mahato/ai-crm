@@ -16,7 +16,6 @@ export default function Login() {
   const {
     register,
     handleSubmit,
-    setValue,
     formState: { errors },
   } = useForm({ defaultValues: { email: "", password: "" } });
 
@@ -31,12 +30,6 @@ export default function Login() {
     } finally {
       setSubmitting(false);
     }
-  };
-
-  // Convenience: pre-fill the seeded demo credentials.
-  const useDemo = () => {
-    setValue("email", "alex@timetoprogram.com");
-    setValue("password", "Test@1234");
   };
 
   return (
@@ -75,13 +68,6 @@ export default function Login() {
           Sign in
         </Button>
       </form>
-
-      <button
-        onClick={useDemo}
-        className="mt-3 w-full rounded-full border border-dashed border-brand-300 py-2.5 text-sm font-medium text-brand-700 transition hover:bg-brand-50"
-      >
-        Try the demo account
-      </button>
 
       <p className="mt-6 text-center text-sm text-ink-soft">
         Don't have an account?{" "}

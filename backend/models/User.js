@@ -2,11 +2,17 @@ import mongoose  from "mongoose";
 import bcrypt from "bcryptjs";
 
 const userSchema = new mongoose.Schema(
-    {
+  {
+    ownerId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "User",
+      required: true,
+    },
     name:{
         type:String,
         required:[true,"Name is Required"],
         trim:true,
+        maxlength:160,
     },
     email:{
         type:String,
@@ -15,45 +21,71 @@ const userSchema = new mongoose.Schema(
         unique:true,
         lowercase:true,
         match:[/^\S+@\S+\.\S+$/,"Please Provide a Valid Email"],
+        maxlength:254,
     },
     password:{
         type:String,
         required:[true,"Password is Required"],
-        trim:true,
         minlength:[6,"Password Must Be Atleast 6 Character"],
-        Select:false,
+        select:false,
     },
     role:{
         type:String,
-        enum:["owner","member"],
+        enum:["owner","user"],
         default:"owner",
     },
     company:{
         type:String,
         trim:true,
-        default:""
+        default:"",
+        maxlength:160,
     },
     avatar:{
         type:String,
-        default:""
+        default:"",
+        maxlength:2048,
+    },
+    isActive: {
+      type: Boolean,
+      default: true,
+      index: true,
+    },
+    lastLoginAt: {
+      type: Date,
+      default: null,
     },
     
-},
-{timestamps:true}
+  },
+  {
+    timestamps:true,
+    toJSON:{
+        transform(_doc,ret){
+            delete ret.password;
+            delete ret.__v;
+            return ret;
+        },
+    },
+  },
+  )
 
-)
+userSchema.pre("validate", function () {
+  if (this.role === "owner") {
+    this.ownerId = this._id;
+  }
+});
 
 
-userSchema.pre("save",async function (next){
-    if(!this.isModified("password")) return next();
+userSchema.pre("save",async function (){
+    if(!this.isModified("password")) return;
     const salt = await bcrypt.genSalt(10);
     this.password = await bcrypt.hash(this.password,salt);
-    next();
 })
 
 
 userSchema.methods.matchPassword = function (entered){
     return bcrypt.compare(entered,this.password);
 }
+
+userSchema.index({ ownerId: 1, role: 1, isActive: 1 });
 
 export const User = mongoose.model("User",userSchema);

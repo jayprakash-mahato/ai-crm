@@ -1,1 +1,6 @@
-export const asyncHandler = (fn)=>(req,res,next)=>Promise.resolve(fn(req,res,next)).catch(next);
+export const asyncHandler =
+  (handler) =>
+  (req, res, next) =>
+    Promise.resolve()
+      .then(() => handler(req, res, next))
+      .catch(next);

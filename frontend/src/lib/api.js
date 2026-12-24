@@ -1,51 +1,73 @@
-// import axios from "axios";
+import axios from "axios";
 
-/* localStorage key for the auth token — used by AuthContext (and by the real
-   API client below, once enabled). */
 export const TOKEN_KEY = "ttp_crm_token";
 
-/* ─────────────────────────────────────────────────────────────────────────
-   🔌 BACKEND INTEGRATION — currently DISABLED for the UI-only boilerplate.
-
-   While building the UI we run entirely on mock data (see lib/mockData.js,
-   served through lib/services.js). When your Express backend is ready:
-
-     1. Uncomment the `import axios` line at the top of this file.
-     2. Uncomment the whole block below.
-     3. In lib/services.js, swap each method from the mock version back to the
-        real `api.<method>(...)` call (both are kept side-by-side there).
-
-   That's the entire switch from "UI demo" to "fully wired app".
-   ───────────────────────────────────────────────────────────────────────── */
-
-/*
 const baseURL = import.meta.env.VITE_API_URL || "http://localhost:8000/api";
+const refreshURL = `${baseURL.replace(/\/$/, "")}/auth/refresh`;
+let refreshRequest = null;
 
-const api = axios.create({ baseURL });
+const api = axios.create({
+  baseURL,
+  withCredentials: true,
+});
 
-// Attach the JWT to every request if we have one.
 api.interceptors.request.use((config) => {
   const token = localStorage.getItem(TOKEN_KEY);
   if (token) config.headers.Authorization = `Bearer ${token}`;
   return config;
 });
 
-// Normalise responses & errors so callers get clean data / messages.
 api.interceptors.response.use(
-  (res) => res.data,
-  (error) => {
-    const status = error.response?.status;
-    const message =
-      error.response?.data?.message || error.message || "Something went wrong";
+  (response) => response.data,
+  async (error) => {
+    const config = error.config;
+    const isAuthEntryPoint = /^\/auth\/(login|register|refresh|logout)(\?|$)/.test(
+      config?.url || "",
+    );
 
-    // Auto-logout on an expired/invalid token (but not on the login screen).
-    if (status === 401 && !window.location.pathname.startsWith("/login")) {
-      localStorage.removeItem(TOKEN_KEY);
+    if (
+      error.response?.status === 401 &&
+      config &&
+      !config._retry &&
+      !isAuthEntryPoint
+    ) {
+      config._retry = true;
+      try {
+        if (!refreshRequest) {
+          refreshRequest = axios
+            .post(refreshURL, {}, { withCredentials: true })
+            .then(({ data }) => {
+              if (typeof data?.token !== "string") {
+                throw new Error("Refresh response did not include an access token");
+              }
+              localStorage.setItem(TOKEN_KEY, data.token);
+              return data;
+            })
+            .finally(() => {
+              refreshRequest = null;
+            });
+        }
+        await refreshRequest;
+        return api(config);
+      } catch (refreshError) {
+        localStorage.removeItem(TOKEN_KEY);
+        return Promise.reject(toApiError(refreshError));
+      }
     }
 
-    return Promise.reject({ status, message });
-  }
+    if (error.response?.status === 401 && config?.url === "/auth/me") {
+      localStorage.removeItem(TOKEN_KEY);
+    }
+    return Promise.reject(toApiError(error));
+  },
 );
 
+function toApiError(error) {
+  return {
+    status: error.response?.status,
+    message:
+      error.response?.data?.message || error.message || "Something went wrong",
+  };
+}
+
 export default api;
-*/

@@ -41,7 +41,7 @@ import {
   Spinner,
 } from "../components/ui";
 
-import { tasksApi, leadsApi } from "../lib/services";
+import { tasksApi, mockLeadsApi } from "../lib/services";
 import { shortDate, dateInputValue } from "../lib/format";
 import {
   TASK_STATUSES,
@@ -397,7 +397,7 @@ export default function Tasks() {
 
   useEffect(() => {
     load();
-    leadsApi.list().then((res) => setLeads(res.leads)).catch(() => {});
+    mockLeadsApi.list().then((res) => setLeads(res.leads)).catch(() => {});
   }, []);
 
   // ── KPI counts ───────────────────────────────────────────────────────────

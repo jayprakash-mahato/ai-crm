@@ -1,4 +1,11 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { useForm } from "react-hook-form";
 import {
   Plus,
@@ -22,6 +29,7 @@ import { toast } from "sonner";
 import { PageHeader } from "../components/common/PageHeader";
 import { EmptyState } from "../components/common/EmptyState";
 import { ConfirmDialog } from "../components/common/ConfirmDialog";
+import { ContactDetailDrawer } from "../components/contacts/ContactDetailDrawer";
 import {
   Button,
   Card,
@@ -31,14 +39,14 @@ import {
   Badge,
   Avatar,
   Dialog,
-  Drawer,
   Dropdown,
   DropdownItem,
+  Select,
   Spinner,
 } from "../components/ui";
 import { contactsApi } from "../lib/services";
-import { relative, shortDate } from "../lib/format";
 import { cn } from "../lib/utils";
+import { useAuth } from "../context/AuthContext";
 
 /* ─── useFlip ─────────────────────────────────────────────────────────────────
    FLIP animation: when the ordered list changes (e.g. a contact is starred and
@@ -90,14 +98,30 @@ function useFlip(dep) {
 
 /* ─── Contacts page ──────────────────────────────────────────────────────────
    Full CRUD management: KPI strip, tag chip filter bar, card/table views,
-   drawer detail, add/edit dialog (react-hook-form), delete confirm.
-   All filtering is client-side for instant response.
+   server-side filtering and pagination, contact drawer, add/edit dialog,
+   and delete confirmation.
    ──────────────────────────────────────────────────────────────────────────── */
 export default function Contacts() {
-  // null = loading, [] = empty, [...] = loaded
   const [contacts, setContacts] = useState(null);
-  const [filters, setFilters] = useState({ search: "", tag: "" });
+  const [summary, setSummary] = useState(null);
+  const [summaryError, setSummaryError] = useState("");
+  const [summaryLoading, setSummaryLoading] = useState(true);
+  const [filters, setFilters] = useState({
+    search: "",
+    tag: "",
+    favorite: false,
+  });
+  const [searchText, setSearchText] = useState("");
+  const [pagination, setPagination] = useState({
+    page: 1,
+    limit: 12,
+    total: 0,
+    pages: 0,
+  });
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState("");
   const [view, setView] = useState("grid"); // "grid" | "table"
+  const requestId = useRef(0);
 
   const [formOpen, setFormOpen] = useState(false);
   const [editing, setEditing] = useState(null);   // contact being edited
@@ -105,72 +129,110 @@ export default function Contacts() {
   const [toDelete, setToDelete] = useState(null); // contact pending deletion
   const [deleting, setDeleting] = useState(false);
   const [favLoading, setFavLoading] = useState({}); // { [id]: bool }
+  const { user } = useAuth();
+  const canDelete = user?.role === "owner";
 
-  // Fetch all contacts and store them
-  const load = () => {
-    setContacts(null);
-    contactsApi
-      .list()
-      .then((res) => setContacts(res.contacts))
-      .catch(() => setContacts([]));
-  };
-  useEffect(load, []);
+  const load = useCallback(async () => {
+    const currentRequestId = ++requestId.current;
+    setLoading(true);
+    setLoadError("");
+    try {
+      const response = await contactsApi.list({
+        page: pagination.page,
+        limit: pagination.limit,
+        ...(filters.search ? { q: filters.search } : {}),
+        ...(filters.tag ? { tags: filters.tag } : {}),
+        ...(filters.favorite ? { isFavorite: true } : {}),
+        sortBy: "name",
+        sortOrder: "asc",
+      });
+      if (currentRequestId !== requestId.current) return;
+      const lastPage = Math.max(1, response.pages);
+      if (pagination.page > lastPage) {
+        setPagination((current) => ({ ...current, page: lastPage }));
+        return;
+      }
+      setContacts(response.contacts);
+      setPagination((current) => ({
+        ...current,
+        page: response.page,
+        total: response.total,
+        pages: response.pages,
+      }));
+    } catch (error) {
+      if (currentRequestId !== requestId.current) return;
+      setContacts((current) => current || []);
+      setPagination((current) => ({ ...current, total: 0, pages: 0 }));
+      setLoadError(error.message || "Could not load contacts");
+    } finally {
+      if (currentRequestId === requestId.current) setLoading(false);
+    }
+  }, [filters, pagination.limit, pagination.page]);
+
+  useEffect(() => {
+    let active = true;
+    void Promise.resolve().then(() => {
+      if (active) return load();
+      return undefined;
+    });
+    return () => {
+      active = false;
+      requestId.current += 1;
+    };
+  }, [load]);
+
+  const loadSummary = useCallback(async () => {
+    setSummaryLoading(true);
+    try {
+      const response = await contactsApi.summary();
+      setSummary(response.summary);
+      setSummaryError("");
+    } catch (error) {
+      setSummaryError(error.message || "Could not load contact summary");
+    } finally {
+      setSummaryLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void Promise.resolve().then(loadSummary);
+  }, [loadSummary]);
+
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      setFilters((current) =>
+        current.search === searchText
+          ? current
+          : { ...current, search: searchText },
+      );
+      setPagination((current) =>
+        current.page === 1 ? current : { ...current, page: 1 },
+      );
+    }, 300);
+    return () => clearTimeout(timer);
+  }, [searchText]);
 
   // ── Derived data ────────────────────────────────────────────────────
 
-  // Collect unique tags across all contacts for the chip filter row
-  const allTags = useMemo(() => {
-    if (!contacts) return [];
-    const set = new Set();
-    contacts.forEach((c) => (c.tags || []).forEach((t) => set.add(t)));
-    return Array.from(set).sort();
-  }, [contacts]);
-
-  // Per-tag counts (from all contacts, not just filtered) for live chip counts
-  const tagCounts = useMemo(() => {
-    const c = { All: contacts?.length || 0 };
-    allTags.forEach((t) => {
-      c[t] = (contacts || []).filter((contact) =>
-        (contact.tags || []).includes(t)
-      ).length;
-    });
-    return c;
-  }, [contacts, allTags]);
-
-  // KPI numbers computed from the full (unfiltered) contacts list
+  const allTags = summary?.tags || [];
   const kpis = useMemo(() => {
-    const list = contacts || [];
-    const favorites = list.filter((c) => c.favorite).length;
-    const uniqueCompanies = new Set(list.map((c) => c.company).filter(Boolean)).size;
-    const tagged = list.filter((c) => (c.tags || []).length > 0).length;
-    return { total: list.length, favorites, companies: uniqueCompanies, tagged };
-  }, [contacts]);
+    const pageContacts = contacts || [];
+    return summary?.stats || {
+      total: pagination.total,
+      favorites: pageContacts.filter((contact) => contact.favorite).length,
+      companies: new Set(pageContacts.map((contact) => contact.company).filter(Boolean)).size,
+      tagged: pageContacts.filter((contact) => (contact.tags || []).length > 0).length,
+    };
+  }, [contacts, pagination.total, summary]);
 
-  // Client-side filtering: search by name/email/company and by tag
-  const filtered = useMemo(() => {
-    if (!contacts) return [];
-    return contacts.filter((c) => {
-      if (filters.tag && !(c.tags || []).includes(filters.tag)) return false;
-      if (filters.search) {
-        const q = filters.search.toLowerCase();
-        return (
-          c.name?.toLowerCase().includes(q) ||
-          c.email?.toLowerCase().includes(q) ||
-          c.company?.toLowerCase().includes(q)
-        );
-      }
-      return true;
-    });
-  }, [contacts, filters]);
+  const filtered = useMemo(() => contacts || [], [contacts]);
 
-  // Favorites float to the top; everything else keeps its relative order
-  // (Array.prototype.sort is stable).
   const ordered = useMemo(
     () => [...filtered].sort((a, b) => (b.favorite ? 1 : 0) - (a.favorite ? 1 : 0)),
     [filtered]
   );
 
-  const filtersActive = filters.search || filters.tag;
+  const filtersActive = filters.search || filters.tag || filters.favorite;
 
   // FLIP refs — animate cards/rows sliding to their new position on reorder.
   const gridRef = useFlip(ordered);
@@ -189,23 +251,39 @@ export default function Contacts() {
     setFormOpen(true);
   };
 
-  const handleSaved = () => load();
+  const handleSaved = () => {
+    void load();
+    void loadSummary();
+  };
 
-  // Toggle favorite star — optimistic in-place update (no full reload, so the
-  // grid doesn't unmount and the scroll position is preserved).
+  const updateFilter = (key, value) => {
+    setFilters((current) => ({ ...current, [key]: value }));
+    setPagination((current) => ({ ...current, page: 1 }));
+  };
+
   const toggleFavorite = async (e, contact) => {
     e.stopPropagation();
     if (favLoading[contact._id]) return;
     const next = !contact.favorite;
     setFavLoading((prev) => ({ ...prev, [contact._id]: true }));
-    // Flip the star immediately in local state.
     setContacts((prev) =>
       (prev || []).map((c) => (c._id === contact._id ? { ...c, favorite: next } : c))
     );
     try {
       await contactsApi.update(contact._id, { favorite: next });
+      setSummary((current) =>
+        current
+          ? {
+              ...current,
+              stats: {
+                ...current.stats,
+                favorites: Math.max(0, current.stats.favorites + (next ? 1 : -1)),
+              },
+            }
+          : current,
+      );
+      if (filters.favorite && !next) void load();
     } catch (err) {
-      // Revert on failure.
       setContacts((prev) =>
         (prev || []).map((c) =>
           c._id === contact._id ? { ...c, favorite: !next } : c
@@ -224,7 +302,8 @@ export default function Contacts() {
       toast.success("Contact removed");
       setToDelete(null);
       setSelected(null);
-      load();
+      void load();
+      void loadSummary();
     } catch (err) {
       toast.error(err?.message || "Delete failed");
     } finally {
@@ -278,8 +357,8 @@ export default function Contacts() {
         <div className="relative">
           <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-ink-soft" />
           <input
-            value={filters.search}
-            onChange={(e) => setFilters({ ...filters, search: e.target.value })}
+            value={searchText}
+            onChange={(e) => setSearchText(e.target.value)}
             placeholder="Search by name, email, or company…"
             className="h-10 w-full rounded-xl border border-line bg-surface pl-10 pr-4 text-sm text-ink placeholder:text-ink-soft/60 focus:border-brand-400 focus:outline-none focus:ring-2 focus:ring-brand-500/20 transition"
           />
@@ -290,20 +369,33 @@ export default function Contacts() {
           {/* "All" chip */}
           <TagChip
             label="All"
-            count={tagCounts.All}
-            active={!filters.tag}
-            onClick={() => setFilters({ ...filters, tag: "" })}
+            count={kpis.total}
+            active={!filters.tag && !filters.favorite}
+            onClick={() => {
+              updateFilter("tag", "");
+              updateFilter("favorite", false);
+            }}
+          />
+          <TagChip
+            label="Favorites"
+            count={kpis.favorites}
+            active={filters.favorite}
+            onClick={() => {
+              updateFilter("favorite", !filters.favorite);
+              updateFilter("tag", "");
+            }}
           />
           {/* One chip per unique tag */}
-          {allTags.map((t) => (
+          {allTags.map(({ label, count }) => (
             <TagChip
-              key={t}
-              label={t}
-              count={tagCounts[t] || 0}
-              active={filters.tag === t}
-              onClick={() =>
-                setFilters({ ...filters, tag: filters.tag === t ? "" : t })
-              }
+              key={label}
+              label={label}
+              count={count}
+              active={filters.tag === label}
+              onClick={() => {
+                updateFilter("tag", filters.tag === label ? "" : label);
+                updateFilter("favorite", false);
+              }}
             />
           ))}
 
@@ -311,20 +403,49 @@ export default function Contacts() {
           <div className="ml-auto flex items-center gap-3">
             {filtersActive && (
               <button
-                onClick={() => setFilters({ search: "", tag: "" })}
+                onClick={() => {
+                  setSearchText("");
+                  setFilters({ search: "", tag: "", favorite: false });
+                  setPagination((current) => ({ ...current, page: 1 }));
+                }}
                 className="inline-flex items-center gap-1 text-sm font-medium text-ink-soft transition hover:text-ink"
               >
                 <X className="h-3.5 w-3.5" /> Clear
               </button>
             )}
             <span className="text-sm text-ink-soft">
-              <span className="font-semibold text-ink">{filtered.length}</span> of{" "}
-              {contacts?.length ?? 0}
+              Showing{" "}
+              <span className="font-semibold text-ink">
+                {filtered.length ? (pagination.page - 1) * pagination.limit + filtered.length : 0}
+              </span>{" "}
+              of {pagination.total}
             </span>
             <ViewToggle view={view} onChange={setView} />
           </div>
         </div>
       </Card>
+
+      {loadError && (
+        <div role="alert" className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-rose-200 bg-rose-50 p-3 text-sm text-rose-700">
+          <span>{loadError}</span>
+          <Button type="button" size="sm" variant="outline" onClick={() => void load()} loading={loading}>
+            Retry
+          </Button>
+        </div>
+      )}
+      {summaryError && (
+        <div role="alert" className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-rose-200 bg-rose-50 p-3 text-sm text-rose-700">
+          <span>{summaryError}</span>
+          <Button type="button" size="sm" variant="outline" onClick={() => void loadSummary()} loading={summaryLoading}>
+            Retry summary
+          </Button>
+        </div>
+      )}
+      {loading && contacts !== null && (
+        <div role="status" className="flex items-center gap-2 text-sm text-ink-soft">
+          <Spinner className="p-0" /> Updating contacts…
+        </div>
+      )}
 
       {/* ── Results — loading / empty / grid / table ── */}
       {contacts === null ? (
@@ -357,6 +478,7 @@ export default function Contacts() {
               contact={contact}
               flipId={contact._id}
               favLoading={!!favLoading[contact._id]}
+              canDelete={canDelete}
               onToggleFavorite={toggleFavorite}
               onOpen={() => setSelected(contact)}
               onEdit={() => openEdit(contact)}
@@ -386,6 +508,7 @@ export default function Contacts() {
                     contact={contact}
                     flipId={contact._id}
                     favLoading={!!favLoading[contact._id]}
+                    canDelete={canDelete}
                     onToggleFavorite={toggleFavorite}
                     onOpen={() => setSelected(contact)}
                     onEdit={() => openEdit(contact)}
@@ -398,13 +521,62 @@ export default function Contacts() {
         </Card>
       )}
 
+      {pagination.total > 0 && (
+        <Card className="flex flex-col gap-3 p-4 sm:flex-row sm:items-center sm:justify-between">
+          <label className="flex items-center gap-2 text-sm text-ink-soft">
+            Rows
+            <Select
+              value={pagination.limit}
+              onChange={(event) => {
+                setPagination((current) => ({
+                  ...current,
+                  limit: Number(event.target.value),
+                  page: 1,
+                }));
+              }}
+              className="w-20"
+            >
+              {[12, 24, 48, 100].map((size) => (
+                <option key={size} value={size}>{size}</option>
+              ))}
+            </Select>
+          </label>
+          <div className="flex items-center justify-between gap-3 sm:justify-end">
+            <Button
+              type="button"
+              variant="outline"
+              disabled={pagination.page <= 1 || loading}
+              onClick={() =>
+                setPagination((current) => ({ ...current, page: current.page - 1 }))
+              }
+            >
+              Previous
+            </Button>
+            <span className="min-w-24 text-center text-sm text-ink-soft">
+              Page {pagination.page} of {pagination.pages}
+            </span>
+            <Button
+              type="button"
+              variant="outline"
+              disabled={pagination.page >= pagination.pages || loading}
+              onClick={() =>
+                setPagination((current) => ({ ...current, page: current.page + 1 }))
+              }
+            >
+              Next
+            </Button>
+          </div>
+        </Card>
+      )}
+
       {/* ── Detail Drawer ── */}
-      <ContactDrawer
+      <ContactDetailDrawer
         open={Boolean(selected)}
         contact={selected}
         onClose={() => setSelected(null)}
         onEdit={() => openEdit(selected)}
         onDelete={() => setToDelete(selected)}
+        canDelete={canDelete}
       />
 
       {/* ── Add / Edit Dialog ── */}
@@ -519,6 +691,7 @@ function ContactCard({
   contact,
   flipId,
   favLoading,
+  canDelete,
   onToggleFavorite,
   onOpen,
   onEdit,
@@ -560,9 +733,11 @@ function ContactCard({
           <DropdownItem onClick={onEdit}>
             <Pencil className="h-4 w-4" /> Edit
           </DropdownItem>
-          <DropdownItem danger onClick={onDelete}>
-            <Trash2 className="h-4 w-4" /> Delete
-          </DropdownItem>
+          {canDelete && (
+            <DropdownItem danger onClick={onDelete}>
+              <Trash2 className="h-4 w-4" /> Delete
+            </DropdownItem>
+          )}
         </Dropdown>
       </div>
 
@@ -626,6 +801,7 @@ function ContactTableRow({
   contact,
   flipId,
   favLoading,
+  canDelete,
   onToggleFavorite,
   onOpen,
   onEdit,
@@ -724,135 +900,15 @@ function ContactTableRow({
             <DropdownItem onClick={onEdit}>
               <Pencil className="h-4 w-4" /> Edit
             </DropdownItem>
-            <DropdownItem danger onClick={onDelete}>
-              <Trash2 className="h-4 w-4" /> Delete
-            </DropdownItem>
+            {canDelete && (
+              <DropdownItem danger onClick={onDelete}>
+                <Trash2 className="h-4 w-4" /> Delete
+              </DropdownItem>
+            )}
           </Dropdown>
         </div>
       </td>
     </tr>
-  );
-}
-
-/* ─── ContactDrawer ──────────────────────────────────────────────────────────
-   Right slide-over detail panel for a single contact.
-   ──────────────────────────────────────────────────────────────────────────── */
-function ContactDrawer({ open, contact, onClose, onEdit, onDelete }) {
-  if (!contact) return null;
-
-  return (
-    <Drawer open={open} onClose={onClose} title="Contact details">
-      <div className="space-y-6">
-        {/* Identity hero */}
-        <div className="flex items-center gap-4">
-          <Avatar name={contact.name} size="lg" />
-          <div>
-            <div className="flex items-center gap-2">
-              <h2 className="text-xl font-semibold text-ink">{contact.name}</h2>
-              {contact.favorite && (
-                <Star className="h-4 w-4 fill-amber-400 text-amber-400 shrink-0" />
-              )}
-            </div>
-            {(contact.title || contact.company) && (
-              <p className="text-sm text-ink-soft mt-0.5">
-                {[contact.title, contact.company].filter(Boolean).join(" · ")}
-              </p>
-            )}
-            {contact.favorite && (
-              <Badge className="mt-1.5 bg-amber-50 text-amber-700 text-[11px]">
-                Favorite
-              </Badge>
-            )}
-          </div>
-        </div>
-
-        {/* Contact fields */}
-        <div className="rounded-2xl border border-line divide-y divide-line">
-          {contact.email && (
-            <DrawerRow icon={<Mail className="h-4 w-4" />} label="Email">
-              <a
-                href={`mailto:${contact.email}`}
-                className="text-brand-700 hover:underline"
-                onClick={(e) => e.stopPropagation()}
-              >
-                {contact.email}
-              </a>
-            </DrawerRow>
-          )}
-          {contact.phone && (
-            <DrawerRow icon={<Phone className="h-4 w-4" />} label="Phone">
-              <a
-                href={`tel:${contact.phone}`}
-                className="text-brand-700 hover:underline"
-                onClick={(e) => e.stopPropagation()}
-              >
-                {contact.phone}
-              </a>
-            </DrawerRow>
-          )}
-          {contact.company && (
-            <DrawerRow icon={<Building2 className="h-4 w-4" />} label="Company">
-              <span className="text-ink">{contact.company}</span>
-            </DrawerRow>
-          )}
-        </div>
-
-        {/* Tags */}
-        {contact.tags?.length > 0 && (
-          <div>
-            <div className="flex items-center gap-1.5 text-xs font-medium text-ink-soft uppercase tracking-wide mb-2">
-              <Tag className="h-3.5 w-3.5" /> Tags
-            </div>
-            <div className="flex flex-wrap gap-1.5">
-              {contact.tags.map((tag) => (
-                <Badge key={tag} className="bg-brand-50 text-brand-700">
-                  {tag}
-                </Badge>
-              ))}
-            </div>
-          </div>
-        )}
-
-        {/* Notes */}
-        {contact.notes && (
-          <div>
-            <p className="text-xs font-medium text-ink-soft uppercase tracking-wide mb-2">
-              Notes
-            </p>
-            <p className="text-sm text-ink leading-relaxed whitespace-pre-line rounded-xl bg-surface-muted px-4 py-3">
-              {contact.notes}
-            </p>
-          </div>
-        )}
-
-        {/* Meta */}
-        <p className="text-xs text-ink-soft">
-          Added {shortDate(contact.createdAt)}{" "}
-          <span className="opacity-60">({relative(contact.createdAt)})</span>
-        </p>
-
-        {/* Action buttons */}
-        <div className="flex gap-3 pt-2 border-t border-line">
-          <Button variant="outline" className="flex-1" onClick={onEdit}>
-            <Pencil className="h-4 w-4" /> Edit
-          </Button>
-          <Button variant="danger" size="sm" onClick={onDelete}>
-            <Trash2 className="h-4 w-4" />
-          </Button>
-        </div>
-      </div>
-    </Drawer>
-  );
-}
-
-/* ── Single row in the drawer info table ── */
-function DrawerRow({ icon, label, children }) {
-  return (
-    <div className="flex items-center gap-3 px-4 py-3">
-      <span className="text-ink-soft shrink-0">{icon}</span>
-      <span className="text-xs text-ink-soft w-16 shrink-0">{label}</span>
-      <span className="text-sm min-w-0">{children}</span>
-    </div>
   );
 }
 

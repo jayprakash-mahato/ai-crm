@@ -1,7 +1,8 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   DndContext,
   DragOverlay,
+  KeyboardSensor,
   PointerSensor,
   useSensor,
   useSensors,
@@ -11,13 +12,13 @@ import {
 import {
   SortableContext,
   useSortable,
-  arrayMove,
+  sortableKeyboardCoordinates,
   verticalListSortingStrategy,
 } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
 import { Sparkles, GripVertical, Building2, TrendingUp, Layers, Target, DollarSign } from "lucide-react";
 import { PageHeader } from "../components/common/PageHeader";
-import { Spinner, Avatar, Badge, Card } from "../components/ui";
+import { Spinner, Avatar, Badge, Button, Card } from "../components/ui";
 import { leadsApi, aiApi } from "../lib/services";
 import { currency } from "../lib/format";
 import { PIPELINE_STAGES, STAGE_STYLES, PRIORITY_STYLES } from "../lib/constants";
@@ -27,82 +28,181 @@ import { toast } from "sonner";
 /* Group a flat lead list into { stage: Lead[] } buckets. */
 const toBoard = (leads) => {
   const board = Object.fromEntries(PIPELINE_STAGES.map((s) => [s, []]));
-  for (const l of leads) (board[l.status] || board.New).push(l);
+  for (const lead of leads) {
+    const stage = lead.stage || lead.status;
+    (board[stage] || board.New).push(lead);
+  }
+  for (const stage of PIPELINE_STAGES) {
+    board[stage].sort(
+      (a, b) =>
+        (a.order ?? 0) - (b.order ?? 0) ||
+        new Date(a.updatedAt) - new Date(b.updatedAt) ||
+        String(a._id).localeCompare(String(b._id)),
+    );
+  }
   return board;
+};
+
+const findStage = (board, id) => {
+  if (PIPELINE_STAGES.includes(id)) return id;
+  return PIPELINE_STAGES.find((stage) =>
+    board[stage].some((lead) => lead._id === id),
+  );
+};
+
+const dropLead = (original, activeId, overId, targetStage) => {
+  const sourceStage = findStage(original, activeId);
+  const lead = original[sourceStage]?.find((item) => item._id === activeId);
+  if (!sourceStage || !targetStage || !lead || activeId === overId) return original;
+
+  const sourceItems = original[sourceStage].filter((item) => item._id !== activeId);
+  const targetItems =
+    sourceStage === targetStage
+      ? sourceItems
+      : original[targetStage].filter((item) => item._id !== activeId);
+  const overIndex =
+    overId === targetStage
+      ? -1
+      : targetItems.findIndex((item) => item._id === overId);
+  const insertAt = overIndex < 0 ? targetItems.length : overIndex;
+  targetItems.splice(insertAt, 0, {
+    ...lead,
+    status: targetStage,
+    stage: targetStage,
+  });
+
+  return {
+    ...original,
+    [sourceStage]: sourceItems,
+    [targetStage]: targetItems,
+  };
+};
+
+const changedPositions = (original, next) => {
+  const previous = new Map();
+  for (const stage of PIPELINE_STAGES) {
+    original[stage].forEach((lead, order) => {
+      previous.set(lead._id, { status: stage, order });
+    });
+  }
+
+  const updates = [];
+  for (const stage of PIPELINE_STAGES) {
+    next[stage].forEach((lead, order) => {
+      const before = previous.get(lead._id);
+      if (before && (before.status !== stage || before.order !== order)) {
+        updates.push({ id: lead._id, status: stage, order });
+      }
+    });
+  }
+  return updates;
 };
 
 export default function Pipeline() {
   const [board, setBoard] = useState(null);
   const [activeId, setActiveId] = useState(null);
+  const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
+  const [loadError, setLoadError] = useState("");
+  const [saveError, setSaveError] = useState("");
+  const originalBoard = useRef(null);
 
   const sensors = useSensors(
-    useSensor(PointerSensor, { activationConstraint: { distance: 6 } })
+    useSensor(PointerSensor, { activationConstraint: { distance: 6 } }),
+    useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates }),
   );
 
-  useEffect(() => {
-    leadsApi
-      .list()
-      .then((res) => setBoard(toBoard(res.leads)))
-      .catch(() => setBoard(toBoard([])));
+  const loadBoard = useCallback(async () => {
+    setLoading(true);
+    setLoadError("");
+    try {
+      const response = await leadsApi.listAll({
+        sortBy: "order",
+        sortOrder: "asc",
+      });
+      setBoard(toBoard(response.leads));
+    } catch (error) {
+      setLoadError(error.message || "Could not load the sales pipeline");
+    } finally {
+      setLoading(false);
+    }
   }, []);
 
-  if (!board) return <Spinner />;
+  useEffect(() => {
+    void Promise.resolve().then(loadBoard);
+  }, [loadBoard]);
 
-  const findContainer = (id) => {
-    if (id in board) return id;
-    return PIPELINE_STAGES.find((s) => board[s].some((l) => l._id === id));
-  };
+  if (loading && !board) return <Spinner />;
+  if (!board && loadError) {
+    return (
+      <div className="space-y-4">
+        <PageHeader title="Pipeline" subtitle="Your sales pipeline could not be loaded." />
+        <div role="alert" className="rounded-2xl border border-rose-200 bg-rose-50 p-4 text-sm text-rose-700">
+          {loadError}
+        </div>
+        <Button type="button" onClick={() => void loadBoard()} loading={loading}>
+          Try again
+        </Button>
+      </div>
+    );
+  }
+  if (!board) return <Spinner />;
 
   const activeLead = activeId
     ? Object.values(board).flat().find((l) => l._id === activeId)
     : null;
 
-  /* Move cards between columns live as the user drags over them. */
+  /* Drag-over previews update local state only; the database is untouched. */
   const handleDragOver = ({ active, over }) => {
-    if (!over) return;
-    const from = findContainer(active.id);
-    const to = findContainer(over.id);
-    if (!from || !to || from === to) return;
+    if (!over || saving) return;
 
     setBoard((prev) => {
+      const from = findStage(prev, active.id);
+      const to = findStage(prev, over.id);
+      if (!from || !to || from === to) return prev;
+
       const fromItems = [...prev[from]];
       const toItems = [...prev[to]];
       const idx = fromItems.findIndex((l) => l._id === active.id);
       if (idx === -1) return prev;
       const [moved] = fromItems.splice(idx, 1);
-      moved.status = to;
+      const previewLead = { ...moved, status: to, stage: to };
       // Insert near the hovered card (or append if hovering the column).
       const overIdx = toItems.findIndex((l) => l._id === over.id);
-      toItems.splice(overIdx === -1 ? toItems.length : overIdx, 0, moved);
+      toItems.splice(overIdx === -1 ? toItems.length : overIdx, 0, previewLead);
       return { ...prev, [from]: fromItems, [to]: toItems };
     });
   };
 
-  /* Persist the final ordering + stage to the backend. */
-  const handleDragEnd = ({ active, over }) => {
+  /* Persist once after a successful drop; restore the snapshot if it fails. */
+  const handleDragEnd = async ({ active, over }) => {
+    const previous = originalBoard.current;
+    originalBoard.current = null;
     setActiveId(null);
-    if (!over) return;
-    const container = findContainer(over.id);
-    if (!container) return;
+    if (!previous) return;
+    if (!over) {
+      setBoard(previous);
+      return;
+    }
 
-    setBoard((prev) => {
-      const items = [...prev[container]];
-      const oldIdx = items.findIndex((l) => l._id === active.id);
-      const newIdx = items.findIndex((l) => l._id === over.id);
-      const reordered =
-        oldIdx !== -1 && newIdx !== -1 ? arrayMove(items, oldIdx, newIdx) : items;
-      const next = { ...prev, [container]: reordered };
+    const targetStage = findStage(previous, over.id);
+    const next = dropLead(previous, active.id, over.id, targetStage);
+    const updates = changedPositions(previous, next);
+    setBoard(next);
+    if (updates.length === 0) return;
 
-      // Build the persistence payload across all affected columns.
-      const updates = [];
-      PIPELINE_STAGES.forEach((stage) => {
-        next[stage].forEach((l, order) =>
-          updates.push({ id: l._id, status: stage, order })
-        );
-      });
-      leadsApi.reorder(updates).catch(() => toast.error("Could not save pipeline"));
-      return next;
-    });
+    setSaving(true);
+    setSaveError("");
+    try {
+      await leadsApi.reorder(updates);
+    } catch (error) {
+      setBoard(previous);
+      const message = error.message || "Could not save the pipeline. Changes were reverted.";
+      setSaveError(message);
+      toast.error(message);
+    } finally {
+      setSaving(false);
+    }
   };
 
   /* ── KPI computations ─────────────────────────────────────────────── */
@@ -120,6 +220,24 @@ export default function Pipeline() {
         title="Pipeline"
         subtitle={`${allLeads.length} leads · ${currency(totalValue, { compact: true })} in play`}
       />
+      {loadError && (
+        <div role="alert" className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-rose-200 bg-rose-50 p-3 text-sm text-rose-700">
+          <span>{loadError}</span>
+          <Button type="button" size="sm" variant="outline" onClick={() => void loadBoard()} loading={loading}>
+            Retry
+          </Button>
+        </div>
+      )}
+      {saveError && (
+        <div role="alert" className="rounded-2xl border border-rose-200 bg-rose-50 p-3 text-sm text-rose-700">
+          {saveError}
+        </div>
+      )}
+      {saving && (
+        <div role="status" className="flex items-center gap-2 text-sm text-ink-soft">
+          <Spinner className="p-0" /> Saving pipeline changes…
+        </div>
+      )}
 
       {/* KPI summary strip */}
       <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
@@ -152,14 +270,23 @@ export default function Pipeline() {
       <DndContext
         sensors={sensors}
         collisionDetection={closestCorners}
-        onDragStart={({ active }) => setActiveId(active.id)}
+        onDragStart={({ active }) => {
+          if (saving) return;
+          originalBoard.current = board;
+          setSaveError("");
+          setActiveId(active.id);
+        }}
         onDragOver={handleDragOver}
         onDragEnd={handleDragEnd}
-        onDragCancel={() => setActiveId(null)}
+        onDragCancel={() => {
+          if (originalBoard.current) setBoard(originalBoard.current);
+          originalBoard.current = null;
+          setActiveId(null);
+        }}
       >
         <div className="flex gap-4 overflow-x-auto pb-4">
           {PIPELINE_STAGES.map((stage) => (
-            <Column key={stage} stage={stage} leads={board[stage]} />
+            <Column key={stage} stage={stage} leads={board[stage]} disabled={saving} />
           ))}
         </div>
 
@@ -189,7 +316,7 @@ function StatTile({ icon: Icon, label, value, tint }) {
 }
 
 /* ── Column ─────────────────────────────────────────────────────────── */
-function Column({ stage, leads }) {
+function Column({ stage, leads, disabled }) {
   const { setNodeRef, isOver } = useDroppable({ id: stage });
   const style = STAGE_STYLES[stage];
   const value = leads.reduce((s, l) => s + (l.value || 0), 0);
@@ -226,7 +353,7 @@ function Column({ stage, leads }) {
           strategy={verticalListSortingStrategy}
         >
           {leads.map((lead) => (
-            <SortableCard key={lead._id} lead={lead} />
+            <SortableCard key={lead._id} lead={lead} disabled={disabled} />
           ))}
         </SortableContext>
         {leads.length === 0 && (
@@ -238,9 +365,9 @@ function Column({ stage, leads }) {
 }
 
 /* ── Sortable card wrapper ──────────────────────────────────────────── */
-function SortableCard({ lead }) {
+function SortableCard({ lead, disabled }) {
   const { attributes, listeners, setNodeRef, transform, transition, isDragging } =
-    useSortable({ id: lead._id });
+    useSortable({ id: lead._id, disabled });
 
   return (
     <div
@@ -307,7 +434,7 @@ function LeadCard({ lead, dragHandle, overlay }) {
 
       {/* Value + priority */}
       <div className="mt-3 flex items-center justify-between">
-        <span className="text-sm font-bold text-ink">{currency(lead.value)}</span>
+        <span className="text-sm font-bold text-ink">{currency(lead.estimatedValue ?? lead.value)}</span>
         <Badge className={PRIORITY_STYLES[lead.priority]}>{lead.priority}</Badge>
       </div>
 

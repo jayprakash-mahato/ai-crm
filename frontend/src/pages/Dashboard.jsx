@@ -40,7 +40,12 @@ import {
   Skeleton,
   Avatar,
 } from "../components/ui";
-import { analyticsApi, contactsApi, leadsApi, tasksApi } from "../lib/services";
+import {
+  analyticsApi,
+  contactsApi,
+  mockLeadsApi,
+  tasksApi,
+} from "../lib/services";
 import { currency, shortDate, timeOf } from "../lib/format";
 import { STAGE_STYLES, PRIORITY_STYLES } from "../lib/constants";
 import { useAuth } from "../context/AuthContext";
@@ -59,8 +64,11 @@ export default function Dashboard() {
 
   useEffect(() => {
     analyticsApi.overview().then(setData).catch(() => setData(false));
-    contactsApi.list().then((res) => setContacts(res.contacts || [])).catch(() => {});
-    leadsApi.list().then((res) => setLeads(res.leads || [])).catch(() => {});
+    contactsApi
+      .list({ page: 1, limit: 4, sortBy: "name", sortOrder: "asc" })
+      .then((res) => setContacts(res.contacts || []))
+      .catch(() => {});
+    mockLeadsApi.list().then((res) => setLeads(res.leads || [])).catch(() => {});
     tasksApi.list().then((res) => setTasks(res.tasks || [])).catch(() => {});
   }, []);
 

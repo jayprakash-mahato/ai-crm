@@ -14,14 +14,16 @@ export function AiEmailDialog({ open, onClose, lead }) {
   const [loading, setLoading] = useState(false);
   const [draft, setDraft] = useState(null);
   const [copied, setCopied] = useState(false);
+  const [error, setError] = useState("");
 
   const generate = async () => {
     setLoading(true);
+    setError("");
     try {
       const res = await aiApi.generateEmail({ leadId: lead._id, purpose, tone });
       setDraft({ subject: res.subject, body: res.body });
     } catch (err) {
-      toast.error(err.message || "Could not generate email");
+      setError(err.message || "Could not generate email");
     } finally {
       setLoading(false);
     }
@@ -70,6 +72,11 @@ export function AiEmailDialog({ open, onClose, lead }) {
       </Button>
 
       {loading && <Spinner />}
+      {error && (
+        <p role="alert" className="mt-3 rounded-xl bg-rose-50 p-3 text-sm text-rose-700">
+          {error}
+        </p>
+      )}
 
       {draft && !loading && (
         <div className="mt-5 space-y-3 animate-fade-up">

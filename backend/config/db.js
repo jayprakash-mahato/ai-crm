@@ -1,19 +1,12 @@
 import mongoose from "mongoose";
+import { env } from "./env.js";
 
 export const connectDB = async () => {
-
-    const uri = process.env.MONGO_URI;
-
-    if (!uri) {
-        throw new Error("Uri is Not Defined ");
-    }
-
-    // mongoose.set("strictQuery",true);
-
-    const conn = await mongoose.connect(uri, { serverSelectionTimeoutMS: 10000 });
-
-    console.log(`mongodb connected : ${conn.connection.host}/${conn.connection.name}`)
-
-    return conn;
-
+  const conn = await mongoose.connect(env.mongoUri, {
+    serverSelectionTimeoutMS: 10000,
+  });
+  console.log(
+    `MongoDB connected: ${conn.connection.host}/${conn.connection.name}`,
+  );
+  return conn;
 }

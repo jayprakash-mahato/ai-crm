@@ -1,24 +1,11 @@
-/* ─────────────────────────────────────────────────────────────────────────
-   API service layer — UI-ONLY BOILERPLATE (mock mode).
+/* Keep HTTP calls here; only authentication and lead management are connected
+   to the API. Other CRM areas continue to use their existing mock services. */
 
-   Every method currently resolves MOCK data from lib/mockData.js so the whole
-   app runs without a backend. The real axios calls are kept commented right
-   above each mock so that, once your backend is live, you:
-
-     1. Enable the axios client in lib/api.js (uncomment it there).
-     2. Uncomment the `import api` line below.
-     3. In each method, swap the mock line for the commented real line.
-
-   The shapes returned here match the real API exactly, so no page/component
-   needs to change.
-   ───────────────────────────────────────────────────────────────────────── */
-
-// import api from "./api";
+import api from "./api";
 import {
   mockUser,
   makeLeads,
   makeContacts,
-  makeNotes,
   makeTasks,
   mockAiStatus,
   mockAiSummary,
@@ -26,11 +13,9 @@ import {
   mockAiInsights,
 } from "./mockData";
 
-/* In-memory stores so create / edit / delete feel real during the UI phase.
-   They reset on page refresh — that's expected for a mock. */
+/* In-memory data still supports mock pages and their related lead selectors. */
 let leads = makeLeads();
 let contacts = makeContacts();
-let notes = makeNotes();
 let tasks = makeTasks();
 
 const uid = () => "id_" + Math.random().toString(36).slice(2, 10);
@@ -46,17 +31,12 @@ const leadLite = (id) => {
 
 /* ── Auth ───────────────────────────────────────────────────────────── */
 export const authApi = {
-  // login: (data) => api.post("/auth/login", data),
-  login: () => reply({ success: true, token: "mock-token", user: mockUser }),
+  login: (data) => api.post("/auth/login", data),
+  register: (data) => api.post("/auth/register", data),
+  me: () => api.get("/auth/me"),
+  refresh: () => api.post("/auth/refresh"),
+  logout: () => api.post("/auth/logout"),
 
-  // register: (data) => api.post("/auth/register", data),
-  register: (data) =>
-    reply({ success: true, token: "mock-token", user: { ...mockUser, ...data } }),
-
-  // me: () => api.get("/auth/me"),
-  me: () => reply({ success: true, user: mockUser }),
-
-  // updateProfile: (data) => api.put("/auth/profile", data),
   updateProfile: (data) => {
     Object.assign(mockUser, data);
     return reply({ success: true, user: mockUser });
@@ -65,128 +45,130 @@ export const authApi = {
 
 /* ── Leads ──────────────────────────────────────────────────────────── */
 export const leadsApi = {
-  // list: (params) => api.get("/leads", { params }),
+  list: (params = {}) => api.get("/leads", { params }),
+  async listAll(params = {}) {
+    const allLeads = [];
+    let page = 1;
+    let result;
+    do {
+      result = await api.get("/leads", {
+        params: { ...params, page, limit: 100 },
+      });
+      allLeads.push(...result.leads);
+      page += 1;
+    } while (page <= result.pages);
+    return { ...result, count: allLeads.length, total: allLeads.length, leads: allLeads };
+  },
+  get: (id) => api.get(`/leads/${id}`),
+  create: (data) => api.post("/leads", data),
+  update: (id, data) => api.patch(`/leads/${id}`, data),
+  remove: (id) => api.delete(`/leads/${id}`),
+  bulkRemove: (ids) => api.post("/leads/bulk-delete", { ids }),
+  export: (params = {}) =>
+    api.get("/leads/export", { params, responseType: "blob" }),
+  reorder: (updates) => api.patch("/leads/reorder", { updates }),
+};
+
+export const mockLeadsApi = {
   list: () => reply({ success: true, count: leads.length, leads }),
+};
 
-  // get: (id) => api.get(`/leads/${id}`),
-  get: (id) => reply({ success: true, lead: leads.find((l) => l._id === id) }),
-
-  // create: (data) => api.post("/leads", data),
-  create: (data) => {
-    const lead = {
-      _id: uid(),
-      order: 0,
-      tags: [],
-      aiSummary: "",
-      aiRiskScore: null,
-      createdAt: new Date().toISOString(),
-      updatedAt: new Date().toISOString(),
-      ...data,
-    };
-    leads = [lead, ...leads];
-    return reply({ success: true, lead });
-  },
-
-  // update: (id, data) => api.put(`/leads/${id}`, data),
-  update: (id, data) => {
-    leads = leads.map((l) =>
-      l._id === id ? { ...l, ...data, updatedAt: new Date().toISOString() } : l
-    );
-    return reply({ success: true, lead: leads.find((l) => l._id === id) });
-  },
-
-  // remove: (id) => api.delete(`/leads/${id}`),
-  remove: (id) => {
-    leads = leads.filter((l) => l._id !== id);
-    return reply({ success: true, message: "Lead deleted" });
-  },
-
-  // reorder: (updates) => api.patch("/leads/reorder", { updates }),
-  reorder: (updates) => {
-    updates.forEach((u) => {
-      leads = leads.map((l) =>
-        l._id === u.id ? { ...l, status: u.status, order: u.order } : l
-      );
-    });
-    return reply({ success: true, message: "Pipeline updated" });
-  },
+export const usersApi = {
+  assignees: () => api.get("/users/assignees"),
 };
 
 /* ── Contacts ───────────────────────────────────────────────────────── */
 export const contactsApi = {
-  // list: (params) => api.get("/contacts", { params }),
-  list: () => reply({ success: true, count: contacts.length, contacts }),
-
-  // get: (id) => api.get(`/contacts/${id}`),
-  get: (id) => reply({ success: true, contact: contacts.find((c) => c._id === id) }),
-
-  // create: (data) => api.post("/contacts", data),
-  create: (data) => {
-    const contact = {
-      _id: uid(),
-      tags: [],
-      favorite: false,
-      createdAt: new Date().toISOString(),
-      ...data,
+  async list(params = {}) {
+    const response = await api.get("/contacts", { params });
+    return {
+      ...response,
+      contacts: response.contacts.map(contactFromApi),
     };
-    contacts = [contact, ...contacts];
-    return reply({ success: true, contact });
   },
-
-  // update: (id, data) => api.put(`/contacts/${id}`, data),
-  update: (id, data) => {
-    contacts = contacts.map((c) => (c._id === id ? { ...c, ...data } : c));
-    return reply({ success: true, contact: contacts.find((c) => c._id === id) });
+  async listAll(params = {}) {
+    const allContacts = [];
+    let page = 1;
+    let response;
+    do {
+      response = await contactsApi.list({ ...params, page, limit: 100 });
+      allContacts.push(...response.contacts);
+      page += 1;
+    } while (page <= response.pages);
+    return {
+      ...response,
+      count: allContacts.length,
+      total: allContacts.length,
+      contacts: allContacts,
+    };
   },
-
-  // remove: (id) => api.delete(`/contacts/${id}`),
-  remove: (id) => {
-    contacts = contacts.filter((c) => c._id !== id);
-    return reply({ success: true, message: "Contact deleted" });
+  summary: () => api.get("/contacts/summary"),
+  async get(id) {
+    const response = await api.get(`/contacts/${id}`);
+    return { ...response, contact: contactFromApi(response.contact) };
   },
+  async create(data) {
+    const response = await api.post("/contacts", contactPayload(data));
+    return { ...response, contact: contactFromApi(response.contact) };
+  },
+  async update(id, data) {
+    const response = await api.patch(`/contacts/${id}`, contactPayload(data));
+    return { ...response, contact: contactFromApi(response.contact) };
+  },
+  remove: (id) => api.delete(`/contacts/${id}`),
 };
+
+function contactFromApi(contact) {
+  return { ...contact, favorite: Boolean(contact.isFavorite) };
+}
+
+function contactPayload(data) {
+  const { favorite, ...fields } = data;
+  return favorite === undefined ? fields : { ...fields, isFavorite: favorite };
+}
 
 /* ── Notes ──────────────────────────────────────────────────────────── */
 export const notesApi = {
-  // list: (params) => api.get("/notes", { params }),
-  list: () => {
-    const sorted = [...notes].sort(
-      (a, b) => (b.pinned ? 1 : 0) - (a.pinned ? 1 : 0)
-    );
-    return reply({ success: true, count: sorted.length, notes: sorted });
-  },
-
-  // create: (data) => api.post("/notes", data),
-  create: (data) => {
-    const note = {
-      _id: uid(),
-      content: data.content,
-      lead: data.lead ? leadLite(data.lead) : null,
-      contact: null,
-      pinned: Boolean(data.pinned),
-      createdAt: new Date().toISOString(),
+  async list(params = {}) {
+    const response = await api.get("/notes", { params });
+    return {
+      ...response,
+      notes: response.notes.map(noteFromApi),
     };
-    notes = [note, ...notes];
-    return reply({ success: true, note });
   },
-
-  // update: (id, data) => api.put(`/notes/${id}`, data),
-  update: (id, data) => {
-    notes = notes.map((n) => {
-      if (n._id !== id) return n;
-      const next = { ...n, ...data };
-      if ("lead" in data) next.lead = data.lead ? leadLite(data.lead) : null;
-      return next;
-    });
-    return reply({ success: true, note: notes.find((n) => n._id === id) });
+  summary: () => api.get("/notes/summary"),
+  async get(id) {
+    const response = await api.get(`/notes/${id}`);
+    return { ...response, note: noteFromApi(response.note) };
   },
-
-  // remove: (id) => api.delete(`/notes/${id}`),
-  remove: (id) => {
-    notes = notes.filter((n) => n._id !== id);
-    return reply({ success: true, message: "Note deleted" });
+  async create(data) {
+    const response = await api.post("/notes", notePayload(data));
+    return { ...response, note: noteFromApi(response.note) };
   },
+  async update(id, data) {
+    const response = await api.patch(`/notes/${id}`, notePayload(data));
+    return { ...response, note: noteFromApi(response.note) };
+  },
+  remove: (id) => api.delete(`/notes/${id}`),
 };
+
+function noteFromApi(note) {
+  return {
+    ...note,
+    pinned: Boolean(note.isPinned),
+    lead: note.leadId ? { _id: note.leadId } : null,
+    contact: note.contactId ? { _id: note.contactId } : null,
+  };
+}
+
+function notePayload(data) {
+  const { pinned, lead, ...fields } = data;
+  return {
+    ...fields,
+    ...(pinned === undefined ? {} : { isPinned: pinned }),
+    ...(lead === undefined ? {} : { leadId: lead || null }),
+  };
+}
 
 /* ── Tasks ──────────────────────────────────────────────────────────── */
 export const tasksApi = {

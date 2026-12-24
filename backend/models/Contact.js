@@ -1,58 +1,80 @@
 import mongoose from "mongoose";
 
-const contactSchema = new mongoose.Schema({
-
-    owner:{
-        type:mongoose.Schema.Types.ObjectId,
-        ref:"User",
-        required:true,
-        index:true,
-
+const contactSchema = new mongoose.Schema(
+  {
+    ownerId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "User",
+      required: true,
     },
-    name:{
-        type:String,
-        required:[true,"Contact Name Is Required"],
-        trim:true,
+    createdBy: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "User",
+      required: true,
     },
-    email:{
-        type:String,
-        trim:true,
-        lowercase:true,
-        default:"",
+    updatedBy: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "User",
+      required: true,
     },
-    phone:{
-        type:String,
-        trim:true,
-        default:"",
+    name: {
+      type: String,
+      required: [true, "Contact name is required"],
+      trim: true,
+      maxlength: 160,
     },
-    company:{
-        type:String,
-        trim:true,
-        default:"",
+    email: {
+      type: String,
+      trim: true,
+      lowercase: true,
+      default: "",
+      maxlength: 254,
     },
-    titles:{
-        type:String,
-        trim:true,
-        default:true,
+    phone: {
+      type: String,
+      trim: true,
+      default: "",
+      maxlength: 40,
     },
-    tags:{
-        type:String,
-        trim:true,
-        
+    company: {
+      type: String,
+      trim: true,
+      default: "",
+      maxlength: 160,
     },
-    notes:{
-        type:String,
-        default:"",
+    title: {
+      type: String,
+      trim: true,
+      default: "",
+      maxlength: 120,
     },
-    favorites:{
-        type:Boolean,
-        default:false
-    }
-},
-
-{timestamps:true},
+    tags: {
+      type: [{ type: String, trim: true, maxlength: 50 }],
+      default: [],
+    },
+    notes: {
+      type: String,
+      trim: true,
+      default: "",
+      maxlength: 10000,
+    },
+    isFavorite: {
+      type: Boolean,
+      default: false,
+    },
+  },
+  { timestamps: true },
 );
 
-contactSchema.index({name:"text",email:"text",company:"text"});
+contactSchema.index({ ownerId: 1, name: 1 });
+contactSchema.index({ ownerId: 1, email: 1 });
+contactSchema.index({ ownerId: 1, isFavorite: 1 });
+contactSchema.index({ ownerId: 1, tags: 1 });
+contactSchema.index({
+  ownerId: 1,
+  name: "text",
+  company: "text",
+  email: "text",
+});
 
-export const Contact = mongoose.model("Contact",contactSchema);
+export const Contact = mongoose.model("Contact", contactSchema);

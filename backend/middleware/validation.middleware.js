@@ -1,0 +1,282 @@
+import mongoose from "mongoose";
+import { ApiError } from "../utils/ApiError.js";
+import { LEAD_STATUS } from "../models/Lead.js";
+
+const isPlainObject = (value) =>
+  value !== null && typeof value === "object" && !Array.isArray(value);
+
+const matchesType = (value, type) => {
+  switch (type) {
+    case "string":
+      return typeof value === "string";
+    case "number":
+      return typeof value === "number" && Number.isFinite(value);
+    case "boolean":
+      return typeof value === "boolean";
+    case "array":
+      return Array.isArray(value);
+    case "objectId":
+      return mongoose.isValidObjectId(value);
+    case "date":
+      return typeof value === "string" && !Number.isNaN(Date.parse(value));
+    case "object":
+      return isPlainObject(value);
+    default:
+      return false;
+  }
+};
+
+export const validateBody = ({ fields, allowUnknown = false, partial = false }) =>
+  (req, _res, next) => {
+    const body = req.body;
+    if (!isPlainObject(body)) {
+      return next(new ApiError(400, "Request body must be a JSON object"));
+    }
+
+    const errors = [];
+    if (!allowUnknown) {
+      for (const key of Object.keys(body)) {
+        if (!(key in fields)) {
+          errors.push({ field: key, message: "Field is not allowed" });
+        }
+      }
+    }
+
+    let providedFieldCount = 0;
+    for (const [field, rule] of Object.entries(fields)) {
+      const value = body[field];
+      if (value === undefined) {
+        if (!partial && rule.required) {
+          errors.push({ field, message: "Field is required" });
+        }
+        continue;
+      }
+      providedFieldCount += 1;
+
+      if (value === null && rule.nullable) continue;
+      if (!matchesType(value, rule.type)) {
+        errors.push({ field, message: `Must be a valid ${rule.type}` });
+        continue;
+      }
+      if (rule.required && typeof value === "string" && !value.trim()) {
+        errors.push({ field, message: "Field cannot be empty" });
+        continue;
+      }
+      if (rule.minLength && value.length < rule.minLength) {
+        errors.push({
+          field,
+          message: `Must contain at least ${rule.minLength} characters`,
+        });
+      }
+      if (rule.maxLength && value.length > rule.maxLength) {
+        errors.push({
+          field,
+          message: `Must contain no more than ${rule.maxLength} characters`,
+        });
+      }
+      if (rule.maxBytes && Buffer.byteLength(value, "utf8") > rule.maxBytes) {
+        errors.push({
+          field,
+          message: `Must not exceed ${rule.maxBytes} bytes`,
+        });
+      }
+      if (rule.min !== undefined && value < rule.min) {
+        errors.push({ field, message: `Must be at least ${rule.min}` });
+      }
+      if (rule.max !== undefined && value > rule.max) {
+        errors.push({ field, message: `Must be no more than ${rule.max}` });
+      }
+      if (rule.enum && !rule.enum.includes(value)) {
+        errors.push({ field, message: "Value is not allowed" });
+      }
+      if (rule.pattern && !rule.pattern.test(value)) {
+        errors.push({ field, message: "Must have a valid format" });
+      }
+      if (rule.itemType && value.some((item) => !matchesType(item, rule.itemType))) {
+        errors.push({
+          field,
+          message: `Every item must be a valid ${rule.itemType}`,
+        });
+      }
+      if (rule.validate) {
+        const message = rule.validate(value);
+        if (message) errors.push({ field, message });
+      }
+    }
+
+    if (partial && providedFieldCount === 0) {
+      errors.push({ message: "At least one supported field is required" });
+    }
+    if (errors.length > 0) {
+      return next(new ApiError(400, "Request validation failed", errors));
+    }
+    next();
+  };
+
+const modelFieldRule = (path) => {
+  let type = path.instance.toLowerCase();
+  let itemType;
+  if (path.instance === "Array") {
+    type = "array";
+    itemType = path.caster?.instance?.toLowerCase();
+    if (itemType === "objectid") itemType = "objectId";
+  } else if (path.instance === "ObjectId") {
+    type = "objectId";
+  } else if (path.instance === "date") {
+    type = "date";
+  }
+
+  return {
+    type,
+    itemType,
+    required: Boolean(path.isRequired),
+    nullable: path.options.default === null,
+    minLength: path.options.minlength,
+    maxLength: path.options.maxlength,
+    min: path.options.min,
+    max: path.options.max,
+    enum: path.enumValues?.length ? path.enumValues : undefined,
+    validate:
+      path.options.match instanceof RegExp
+        ? (value) =>
+            path.options.match.test(value)
+              ? undefined
+              : "Must have a valid format"
+        : undefined,
+  };
+};
+
+export const validateModelBody = (Model, writableFields, { partial = false } = {}) => {
+  const fields = Object.fromEntries(
+    writableFields.map((field) => [
+      field,
+      modelFieldRule(Model.schema.path(field)),
+    ]),
+  );
+  return validateBody({ fields, partial });
+};
+
+const emailRule = {
+  type: "string",
+  required: true,
+  maxLength: 254,
+  pattern: /^\S+@\S+\.\S+$/,
+};
+const passwordRule = {
+  type: "string",
+  required: true,
+  minLength: 6,
+  maxBytes: 72,
+};
+const nameRule = {
+  type: "string",
+  required: true,
+  minLength: 1,
+  maxLength: 160,
+};
+
+export const validateRegisterBody = validateBody({
+  fields: {
+    name: nameRule,
+    email: emailRule,
+    password: passwordRule,
+    company: { type: "string", maxLength: 160 },
+  },
+});
+
+export const validateLoginBody = validateBody({
+  fields: {
+    email: emailRule,
+    password: passwordRule,
+  },
+});
+
+export const validateCreateUserBody = validateBody({
+  fields: {
+    name: nameRule,
+    email: emailRule,
+    password: passwordRule,
+    company: { type: "string", maxLength: 160 },
+  },
+});
+
+export const validateUpdateUserBody = validateBody({
+  fields: {
+    name: nameRule,
+    email: emailRule,
+    company: { type: "string", maxLength: 160 },
+    isActive: { type: "boolean" },
+  },
+  partial: true,
+});
+
+export const validateObjectIdParam = (field = "id") => (req, _res, next) => {
+  if (!mongoose.isValidObjectId(req.params[field])) {
+    return next(new ApiError(400, `Invalid ${field}`));
+  }
+  next();
+};
+
+export const validateLeadReorderBody = validateBody({
+  fields: {
+    updates: {
+      type: "array",
+      required: true,
+      minLength: 1,
+      maxLength: 200,
+      validate(updates) {
+        const ids = [];
+        for (const update of updates) {
+          if (!isPlainObject(update)) {
+            return "Each update must be an object";
+          }
+          if (
+            Object.keys(update).some(
+              (key) => !["id", "status", "order"].includes(key),
+            )
+          ) {
+            return "Updates may only include id, status, and order";
+          }
+          if (!mongoose.isValidObjectId(update.id)) {
+            return "Each update must include a valid lead id";
+          }
+          if (!LEAD_STATUS.includes(update.status)) {
+            return "Each update must include a valid lead status";
+          }
+          if (
+            typeof update.order !== "number" ||
+            !Number.isFinite(update.order) ||
+            update.order < 0
+          ) {
+            return "Each update must include a non-negative order";
+          }
+          ids.push(String(update.id));
+        }
+        if (updates.length === 0 || updates.length > 200) {
+          return "Provide between 1 and 200 updates";
+        }
+        if (new Set(ids).size !== ids.length) {
+          return "Lead ids must be unique";
+        }
+        return undefined;
+      },
+    },
+  },
+});
+
+export const validateLeadBulkDeleteBody = validateBody({
+  fields: {
+    ids: {
+      type: "array",
+      required: true,
+      minLength: 1,
+      maxLength: 200,
+      itemType: "objectId",
+      validate(ids) {
+        return new Set(ids.map(String)).size === ids.length
+          ? undefined
+          : "Lead ids must be unique";
+      },
+    },
+  },
+});

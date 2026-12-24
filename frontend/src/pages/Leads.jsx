@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Plus,
   Search,
@@ -44,13 +44,29 @@ import {
 } from "../lib/constants";
 import { cn } from "../lib/utils";
 import { toast } from "sonner";
+import { useAuth } from "../context/AuthContext";
 
 export default function Leads() {
   const [leads, setLeads] = useState(null);
-  const [filters, setFilters] = useState({ status: "", priority: "", source: "", search: "" });
+  const [filters, setFilters] = useState({
+    stage: "",
+    priority: "",
+    source: "",
+    search: "",
+  });
+  const [searchText, setSearchText] = useState("");
   const [sort, setSort] = useState({ key: "updatedAt", dir: "desc" });
+  const [pagination, setPagination] = useState({
+    page: 1,
+    limit: 10,
+    total: 0,
+    pages: 0,
+  });
+  const requestId = useRef(0);
   const [selected, setSelected] = useState(() => new Set());
   const [view, setView] = useState("table"); // "table" | "grid"
+  const { user } = useAuth();
+  const canDelete = user?.role === "owner";
 
   const [formOpen, setFormOpen] = useState(false);
   const [editing, setEditing] = useState(null);
@@ -59,23 +75,68 @@ export default function Leads() {
   const [bulkOpen, setBulkOpen] = useState(false);
   const [deleting, setDeleting] = useState(false);
 
-  const load = () => {
-    setLeads(null);
-    setSelected(new Set());
-    leadsApi.list().then((res) => setLeads(res.leads)).catch(() => setLeads([]));
-  };
-  useEffect(load, []);
+  const load = useCallback(async (page = pagination.page) => {
+    const currentRequestId = ++requestId.current;
+    try {
+      const res = await leadsApi.list({
+        page,
+        limit: pagination.limit,
+        ...(filters.search ? { q: filters.search } : {}),
+        ...(filters.stage ? { stage: filters.stage } : {}),
+        ...(filters.priority ? { priority: filters.priority } : {}),
+        ...(filters.source ? { source: filters.source } : {}),
+        sortBy: sort.key,
+        sortOrder: sort.dir,
+      });
+      if (currentRequestId !== requestId.current) return;
+      const lastPage = Math.max(1, res.pages);
+      if (page > lastPage) {
+        setPagination((current) => ({ ...current, page: lastPage }));
+        return;
+      }
+      setSelected(new Set());
+      setLeads(res.leads);
+      setPagination((current) => ({
+        ...current,
+        page: res.page,
+        total: res.total,
+        pages: res.pages,
+      }));
+    } catch (error) {
+      if (currentRequestId !== requestId.current) return;
+      setSelected(new Set());
+      setLeads([]);
+      setPagination((current) => ({
+        ...current,
+        total: 0,
+        pages: 0,
+      }));
+      toast.error(error.message || "Could not load leads");
+    }
+  }, [filters, pagination.limit, pagination.page, sort]);
+
+  useEffect(() => {
+    void Promise.resolve().then(load);
+    return () => {
+      requestId.current += 1;
+    };
+  }, [load]);
+
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      setFilters((current) =>
+        current.search === searchText
+          ? current
+          : { ...current, search: searchText },
+      );
+      setPagination((current) =>
+        current.page === 1 ? current : { ...current, page: 1 },
+      );
+    }, 300);
+    return () => clearTimeout(timer);
+  }, [searchText]);
 
   /* ── Derived data ─────────────────────────────────────────────────── */
-  // Counts per stage drive the quick-filter chips (independent of the active
-  // stage filter so the numbers stay stable).
-  const stageCounts = useMemo(() => {
-    const c = { All: leads?.length || 0 };
-    LEAD_STAGES.forEach((s) => (c[s] = 0));
-    (leads || []).forEach((l) => (c[l.status] = (c[l.status] || 0) + 1));
-    return c;
-  }, [leads]);
-
   const kpis = useMemo(() => {
     const list = leads || [];
     const open = list.filter((l) => l.status !== "Won" && l.status !== "Lost");
@@ -85,63 +146,33 @@ export default function Leads() {
       .reduce((s, l) => s + (l.value || 0), 0);
     const total = list.reduce((s, l) => s + (l.value || 0), 0);
     return {
-      count: list.length,
+      count: pagination.total,
       openValue,
       wonValue,
       avg: list.length ? Math.round(total / list.length) : 0,
     };
-  }, [leads]);
-
-  const filtered = useMemo(() => {
-    if (!leads) return [];
-    return leads.filter((l) => {
-      if (filters.status && l.status !== filters.status) return false;
-      if (filters.priority && l.priority !== filters.priority) return false;
-      if (filters.source && l.source !== filters.source) return false;
-      if (filters.search) {
-        const q = filters.search.toLowerCase();
-        return (
-          l.name?.toLowerCase().includes(q) ||
-          l.company?.toLowerCase().includes(q) ||
-          l.email?.toLowerCase().includes(q)
-        );
-      }
-      return true;
-    });
-  }, [leads, filters]);
-
-  const sorted = useMemo(() => {
-    const arr = [...filtered];
-    const { key, dir } = sort;
-    arr.sort((a, b) => {
-      let av, bv;
-      if (key === "name") {
-        av = a.name?.toLowerCase() || "";
-        bv = b.name?.toLowerCase() || "";
-      } else if (key === "value") {
-        av = a.value || 0;
-        bv = b.value || 0;
-      } else {
-        av = new Date(a.updatedAt).getTime();
-        bv = new Date(b.updatedAt).getTime();
-      }
-      if (av < bv) return dir === "asc" ? -1 : 1;
-      if (av > bv) return dir === "asc" ? 1 : -1;
-      return 0;
-    });
-    return arr;
-  }, [filtered, sort]);
+  }, [leads, pagination.total]);
 
   const filtersActive =
-    filters.status || filters.priority || filters.source || filters.search;
+    filters.stage || filters.priority || filters.source || filters.search;
+  const sorted = leads || [];
 
   /* ── Handlers ─────────────────────────────────────────────────────── */
-  const toggleSort = (key) =>
-    setSort((s) =>
-      s.key === key
-        ? { key, dir: s.dir === "asc" ? "desc" : "asc" }
-        : { key, dir: key === "name" ? "asc" : "desc" }
+  const toggleSort = (key) => {
+    setSort((current) =>
+      current.key === key
+        ? { key, dir: current.dir === "asc" ? "desc" : "asc" }
+        : { key, dir: key === "name" ? "asc" : "desc" },
     );
+    setSelected(new Set());
+    setPagination((current) => ({ ...current, page: 1 }));
+  };
+
+  const updateFilter = (key, value) => {
+    setFilters((current) => ({ ...current, [key]: value }));
+    setSelected(new Set());
+    setPagination((current) => ({ ...current, page: 1 }));
+  };
 
   const openNew = () => {
     setEditing(null);
@@ -151,6 +182,10 @@ export default function Leads() {
     setDrawerLead(null);
     setEditing(lead);
     setFormOpen(true);
+  };
+  const handleDrawerUpdated = (lead) => {
+    setDrawerLead(lead);
+    void load();
   };
 
   const toggleRow = (id) =>
@@ -183,8 +218,9 @@ export default function Leads() {
   const confirmBulkDelete = async () => {
     setDeleting(true);
     try {
-      await Promise.all([...selected].map((id) => leadsApi.remove(id)));
-      toast.success(`${selected.size} leads deleted`);
+      const deletedCount = selected.size;
+      await leadsApi.bulkRemove([...selected]);
+      toast.success(`${deletedCount} leads deleted`);
       setBulkOpen(false);
       load();
     } catch (err) {
@@ -194,45 +230,28 @@ export default function Leads() {
     }
   };
 
-  /* Export to CSV. If rows are checked, export just those; otherwise export
-     the current filtered + sorted view. */
-  const exportCSV = () => {
-    const rows = selected.size > 0 ? sorted.filter((l) => selected.has(l._id)) : sorted;
-    if (!rows.length) {
-      toast.error("Nothing to export");
-      return;
+  const exportCSV = async () => {
+    try {
+      const blob = await leadsApi.export({
+        ...(filters.search ? { q: filters.search } : {}),
+        ...(filters.stage ? { stage: filters.stage } : {}),
+        ...(filters.priority ? { priority: filters.priority } : {}),
+        ...(filters.source ? { source: filters.source } : {}),
+        sortBy: sort.key,
+        sortOrder: sort.dir,
+      });
+      const url = URL.createObjectURL(blob);
+      const anchor = document.createElement("a");
+      anchor.href = url;
+      anchor.download = `leads-${new Date().toISOString().slice(0, 10)}.csv`;
+      document.body.appendChild(anchor);
+      anchor.click();
+      anchor.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+      toast.success("Lead export downloaded");
+    } catch (error) {
+      toast.error(error.message || "Could not export leads");
     }
-    const headers = [
-      "Name", "Company", "Email", "Phone", "Stage",
-      "Priority", "Source", "Value", "Created", "Updated",
-    ];
-    // Escape values containing commas, quotes or newlines per RFC 4180.
-    const esc = (v) => {
-      const s = String(v ?? "");
-      return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
-    };
-    const day = (d) => (d ? new Date(d).toISOString().slice(0, 10) : "");
-    const lines = [headers.join(",")];
-    rows.forEach((l) =>
-      lines.push(
-        [
-          l.name, l.company, l.email, l.phone, l.status,
-          l.priority, l.source, l.value, day(l.createdAt), day(l.updatedAt),
-        ]
-          .map(esc)
-          .join(",")
-      )
-    );
-    const blob = new Blob([lines.join("\n")], { type: "text/csv;charset=utf-8;" });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = `leads-${new Date().toISOString().slice(0, 10)}.csv`;
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
-    URL.revokeObjectURL(url);
-    toast.success(`Exported ${rows.length} ${rows.length === 1 ? "lead" : "leads"}`);
   };
 
   return (
@@ -248,23 +267,23 @@ export default function Leads() {
 
       {/* KPI strip */}
       <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
-        <StatTile icon={Users} tint="bg-brand-50 text-brand-600" label="Total leads" value={kpis.count} />
+        <StatTile icon={Users} tint="bg-brand-50 text-brand-600" label="Matching leads" value={kpis.count} />
         <StatTile
           icon={TrendingUp}
           tint="bg-sky-50 text-sky-600"
-          label="Open pipeline"
+          label="Current page pipeline"
           value={currency(kpis.openValue, { compact: true })}
         />
         <StatTile
           icon={Trophy}
           tint="bg-emerald-50 text-emerald-600"
-          label="Won value"
+          label="Current page won value"
           value={currency(kpis.wonValue, { compact: true })}
         />
         <StatTile
           icon={Coins}
           tint="bg-violet-50 text-violet-600"
-          label="Avg deal size"
+          label="Current page avg deal"
           value={currency(kpis.avg, { compact: true })}
         />
       </div>
@@ -275,8 +294,11 @@ export default function Leads() {
           <div className="relative flex-1">
             <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-ink-soft" />
             <input
-              value={filters.search}
-              onChange={(e) => setFilters({ ...filters, search: e.target.value })}
+              value={searchText}
+              onChange={(e) => {
+                setSearchText(e.target.value);
+                setSelected(new Set());
+              }}
               placeholder="Search by name, company or email…"
               className="h-10 w-full rounded-xl border border-line bg-surface pl-10 pr-4 text-sm focus:border-brand-400 focus:outline-none focus:ring-2 focus:ring-brand-500/20"
             />
@@ -284,13 +306,13 @@ export default function Leads() {
           <div className="grid grid-cols-2 gap-2 lg:flex">
             <Filter
               value={filters.priority}
-              onChange={(v) => setFilters({ ...filters, priority: v })}
+              onChange={(v) => updateFilter("priority", v)}
               all="All priority"
               options={LEAD_PRIORITIES}
             />
             <Filter
               value={filters.source}
-              onChange={(v) => setFilters({ ...filters, source: v })}
+              onChange={(v) => updateFilter("source", v)}
               all="All sources"
               options={LEAD_SOURCES}
             />
@@ -301,25 +323,33 @@ export default function Leads() {
         <div className="flex flex-wrap items-center gap-2">
           <StageChip
             label="All"
-            count={stageCounts.All}
-            active={!filters.status}
-            onClick={() => setFilters({ ...filters, status: "" })}
+            active={!filters.stage}
+            onClick={() => updateFilter("stage", "")}
           />
           {LEAD_STAGES.map((s) => (
             <StageChip
               key={s}
               label={s}
-              count={stageCounts[s]}
               dot={STAGE_STYLES[s]?.dot}
-              active={filters.status === s}
-              onClick={() => setFilters({ ...filters, status: s })}
+              active={filters.stage === s}
+              onClick={() => updateFilter("stage", s)}
             />
           ))}
 
           <div className="ml-auto flex items-center gap-3">
             {filtersActive && (
               <button
-                onClick={() => setFilters({ status: "", priority: "", source: "", search: "" })}
+                onClick={() => {
+                  setSearchText("");
+                  setFilters({
+                    stage: "",
+                    priority: "",
+                    source: "",
+                    search: "",
+                  });
+                  setSelected(new Set());
+                  setPagination((current) => ({ ...current, page: 1 }));
+                }}
                 className="inline-flex items-center gap-1 text-sm font-medium text-ink-soft transition hover:text-ink"
               >
                 <X className="h-3.5 w-3.5" /> Clear
@@ -327,7 +357,7 @@ export default function Leads() {
             )}
             <span className="text-sm text-ink-soft">
               <span className="font-semibold text-ink">{sorted.length}</span> of{" "}
-              {leads?.length ?? 0}
+              {pagination.total}
             </span>
             <ViewToggle view={view} onChange={setView} />
           </div>
@@ -367,6 +397,7 @@ export default function Leads() {
               onOpen={() => setDrawerLead(l)}
               onEdit={openEdit}
               onDelete={setToDelete}
+              canDelete={canDelete}
             />
           ))}
         </div>
@@ -376,20 +407,22 @@ export default function Leads() {
             <table className="w-full text-sm">
               <thead className="border-b border-line bg-surface-muted/40">
                 <tr className="text-left text-xs uppercase tracking-wide text-ink-soft">
-                  <th className="w-12 pl-6">
-                    <input
-                      type="checkbox"
-                      checked={allVisibleSelected}
-                      onChange={toggleAll}
-                      className="h-4 w-4 rounded border-line accent-brand-600"
-                      aria-label="Select all"
-                    />
-                  </th>
+                  {canDelete && (
+                    <th className="w-12 pl-6">
+                      <input
+                        type="checkbox"
+                        checked={allVisibleSelected}
+                        onChange={toggleAll}
+                        className="h-4 w-4 rounded border-line accent-brand-600"
+                        aria-label="Select all"
+                      />
+                    </th>
+                  )}
                   <SortTh label="Lead" k="name" sort={sort} onSort={toggleSort} />
-                  <th className="px-6 py-3.5 font-medium">Stage</th>
-                  <th className="px-6 py-3.5 font-medium">Priority</th>
-                  <th className="px-6 py-3.5 font-medium">Source</th>
-                  <SortTh label="Value" k="value" sort={sort} onSort={toggleSort} align="right" />
+                  <SortTh label="Stage" k="stage" sort={sort} onSort={toggleSort} />
+                  <SortTh label="Priority" k="priority" sort={sort} onSort={toggleSort} />
+                  <SortTh label="Source" k="source" sort={sort} onSort={toggleSort} />
+                  <SortTh label="Value" k="estimatedValue" sort={sort} onSort={toggleSort} align="right" />
                   <SortTh label="Updated" k="updatedAt" sort={sort} onSort={toggleSort} />
                   <th className="px-6 py-3.5" />
                 </tr>
@@ -407,15 +440,20 @@ export default function Leads() {
                         isSel ? "bg-brand-50/50" : "hover:bg-surface-muted/50"
                       )}
                     >
-                      <td className="pl-6" onClick={(e) => e.stopPropagation()}>
-                        <input
-                          type="checkbox"
-                          checked={isSel}
-                          onChange={() => toggleRow(l._id)}
-                          className="h-4 w-4 rounded border-line accent-brand-600"
-                          aria-label={`Select ${l.name}`}
-                        />
-                      </td>
+                      {canDelete && (
+                        <td
+                          className="pl-6"
+                          onClick={(e) => e.stopPropagation()}
+                        >
+                          <input
+                            type="checkbox"
+                            checked={isSel}
+                            onChange={() => toggleRow(l._id)}
+                            className="h-4 w-4 rounded border-line accent-brand-600"
+                            aria-label={`Select ${l.name}`}
+                          />
+                        </td>
+                      )}
                       <td className="px-6 py-3.5">
                         <div className="flex items-center gap-3">
                           <Avatar name={l.name} size="sm" />
@@ -457,9 +495,11 @@ export default function Leads() {
                             <DropdownItem onClick={() => openEdit(l)}>
                               <Pencil className="h-4 w-4" /> Edit
                             </DropdownItem>
-                            <DropdownItem danger onClick={() => setToDelete(l)}>
-                              <Trash2 className="h-4 w-4" /> Delete
-                            </DropdownItem>
+                            {canDelete && (
+                              <DropdownItem danger onClick={() => setToDelete(l)}>
+                                <Trash2 className="h-4 w-4" /> Delete
+                              </DropdownItem>
+                            )}
                           </Dropdown>
                         </div>
                       </td>
@@ -472,8 +512,77 @@ export default function Leads() {
         </Card>
       )}
 
+      {pagination.total > 0 && (
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+          <p className="text-sm text-ink-soft">
+            Showing {(pagination.page - 1) * pagination.limit + 1}–
+            {Math.min(pagination.page * pagination.limit, pagination.total)} of{" "}
+            {pagination.total}
+          </p>
+          <div className="flex items-center gap-2">
+            <label className="text-sm text-ink-soft" htmlFor="lead-page-size">
+              Rows
+            </label>
+            <Select
+              id="lead-page-size"
+              value={pagination.limit}
+              onChange={(event) =>
+                {
+                  setSelected(new Set());
+                  setPagination((current) => ({
+                    ...current,
+                    limit: Number(event.target.value),
+                    page: 1,
+                  }));
+                }
+              }
+              className="w-20"
+            >
+              {[10, 25, 50, 100].map((size) => (
+                <option key={size} value={size}>
+                  {size}
+                </option>
+              ))}
+            </Select>
+            <Button
+              variant="outline"
+              disabled={pagination.page <= 1 || leads === null}
+              onClick={() =>
+                {
+                  setSelected(new Set());
+                  setPagination((current) => ({
+                    ...current,
+                    page: current.page - 1,
+                  }));
+                }
+              }
+            >
+              Previous
+            </Button>
+            <span className="min-w-20 text-center text-sm text-ink-soft">
+              Page {pagination.page} of {pagination.pages}
+            </span>
+            <Button
+              variant="outline"
+              disabled={pagination.page >= pagination.pages || leads === null}
+              onClick={() =>
+                {
+                  setSelected(new Set());
+                  setPagination((current) => ({
+                    ...current,
+                    page: current.page + 1,
+                  }));
+                }
+              }
+            >
+              Next
+            </Button>
+          </div>
+        </div>
+      )}
+
       {/* Floating bulk action bar */}
-      {selected.size > 0 && (
+      {canDelete && selected.size > 0 && (
         <div className="fixed bottom-6 left-1/2 z-40 flex -translate-x-1/2 items-center gap-3 rounded-full border border-line bg-surface px-3 py-2 shadow-[var(--shadow-pop)] animate-fade-up">
           <span className="pl-2 text-sm font-medium text-ink">
             {selected.size} selected
@@ -501,8 +610,9 @@ export default function Leads() {
         open={Boolean(drawerLead)}
         onClose={() => setDrawerLead(null)}
         lead={drawerLead}
-        onEdit={openEdit}
+        onUpdated={handleDrawerUpdated}
         onDelete={setToDelete}
+        canDelete={canDelete}
       />
       <ConfirmDialog
         open={Boolean(toDelete)}
@@ -551,7 +661,15 @@ function ViewToggle({ view, onChange }) {
 }
 
 /* ── Card used in the grid view ─────────────────────────────────────── */
-function LeadGridCard({ lead, selected, onToggle, onOpen, onEdit, onDelete }) {
+function LeadGridCard({
+  lead,
+  selected,
+  onToggle,
+  onOpen,
+  onEdit,
+  onDelete,
+  canDelete,
+}) {
   const stage = STAGE_STYLES[lead.status] || STAGE_STYLES.New;
   return (
     <div
@@ -572,13 +690,15 @@ function LeadGridCard({ lead, selected, onToggle, onOpen, onEdit, onDelete }) {
           </div>
         </div>
         <div className="flex items-center gap-1.5" onClick={(e) => e.stopPropagation()}>
-          <input
-            type="checkbox"
-            checked={selected}
-            onChange={onToggle}
-            className="h-4 w-4 rounded border-line accent-brand-600"
-            aria-label={`Select ${lead.name}`}
-          />
+          {canDelete && (
+            <input
+              type="checkbox"
+              checked={selected}
+              onChange={onToggle}
+              className="h-4 w-4 rounded border-line accent-brand-600"
+              aria-label={`Select ${lead.name}`}
+            />
+          )}
           <Dropdown
             trigger={
               <button className="rounded-lg p-1.5 text-ink-soft transition hover:bg-surface-muted">
@@ -589,9 +709,11 @@ function LeadGridCard({ lead, selected, onToggle, onOpen, onEdit, onDelete }) {
             <DropdownItem onClick={() => onEdit(lead)}>
               <Pencil className="h-4 w-4" /> Edit
             </DropdownItem>
-            <DropdownItem danger onClick={() => onDelete(lead)}>
-              <Trash2 className="h-4 w-4" /> Delete
-            </DropdownItem>
+            {canDelete && (
+              <DropdownItem danger onClick={() => onDelete(lead)}>
+                <Trash2 className="h-4 w-4" /> Delete
+              </DropdownItem>
+            )}
           </Dropdown>
         </div>
       </div>
@@ -635,7 +757,7 @@ function StatTile({ icon: Icon, label, value, tint }) {
   );
 }
 
-function StageChip({ label, count, dot, active, onClick }) {
+function StageChip({ label, dot, active, onClick }) {
   return (
     <button
       onClick={onClick}
@@ -648,14 +770,6 @@ function StageChip({ label, count, dot, active, onClick }) {
     >
       {dot && <span className={cn("h-1.5 w-1.5 rounded-full", active ? "bg-white" : dot)} />}
       {label}
-      <span
-        className={cn(
-          "rounded-full px-1.5 text-xs font-semibold",
-          active ? "bg-white/20 text-white" : "bg-surface-muted text-ink-soft"
-        )}
-      >
-        {count}
-      </span>
     </button>
   );
 }

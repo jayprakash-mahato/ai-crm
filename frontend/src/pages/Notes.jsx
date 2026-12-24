@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useForm } from "react-hook-form";
 import {
   Plus,
@@ -29,9 +29,10 @@ import {
   DropdownItem,
   Spinner,
 } from "../components/ui";
-import { notesApi, leadsApi } from "../lib/services";
-import { relative } from "../lib/format";
+import { leadsApi, notesApi } from "../lib/services";
+import { relative, shortDate } from "../lib/format";
 import { cn } from "../lib/utils";
+import { useAuth } from "../context/AuthContext";
 
 // ── StatTile (copied from Leads premium pattern) ───────────────────────────────
 function StatTile({ icon: Icon, label, value, tint }) {
@@ -76,7 +77,7 @@ function FilterChip({ label, count, active, onClick }) {
 }
 
 // ── NoteCard ───────────────────────────────────────────────────────────────────
-function NoteCard({ note, onEdit, onDelete, onTogglePin }) {
+function NoteCard({ note, canDelete, onEdit, onDelete, onTogglePin, pinning }) {
   // Prefer lead over contact for the linked-entity chip
   const entity = note.lead ?? note.contact ?? null;
 
@@ -111,10 +112,15 @@ function NoteCard({ note, onEdit, onDelete, onTogglePin }) {
           {entity && (
             <Badge className="inline-flex items-center gap-1 bg-brand-50 text-brand-700 border-brand-100 text-xs font-medium max-w-[160px] truncate">
               <Link2 className="h-3 w-3 shrink-0" />
-              <span className="truncate">{entity.name}</span>
+              <span className="truncate">
+                {entity.name || (note.lead ? "Linked lead" : "Linked contact")}
+              </span>
             </Badge>
           )}
-          <span className="text-xs text-ink-soft">{relative(note.createdAt)}</span>
+          <div className="text-xs text-ink-soft">
+            <p>Created {shortDate(note.createdAt)} · {relative(note.createdAt)}</p>
+            <p className="mt-0.5">Updated {shortDate(note.updatedAt || note.createdAt)}</p>
+          </div>
         </div>
 
         {/* Overflow menu */}
@@ -129,7 +135,7 @@ function NoteCard({ note, onEdit, onDelete, onTogglePin }) {
               </button>
             }
           >
-            <DropdownItem onClick={() => onTogglePin(note)}>
+            <DropdownItem disabled={pinning} onClick={() => onTogglePin(note)}>
               {note.pinned ? (
                 <>
                   <PinOff className="h-4 w-4" /> Unpin
@@ -143,9 +149,11 @@ function NoteCard({ note, onEdit, onDelete, onTogglePin }) {
             <DropdownItem onClick={() => onEdit(note)}>
               <Pencil className="h-4 w-4" /> Edit
             </DropdownItem>
-            <DropdownItem danger onClick={() => onDelete(note)}>
-              <Trash2 className="h-4 w-4" /> Delete
-            </DropdownItem>
+            {canDelete && (
+              <DropdownItem danger onClick={() => onDelete(note)}>
+                <Trash2 className="h-4 w-4" /> Delete
+              </DropdownItem>
+            )}
           </Dropdown>
         </div>
       </div>
@@ -154,8 +162,18 @@ function NoteCard({ note, onEdit, onDelete, onTogglePin }) {
 }
 
 // ── NoteFormDialog ─────────────────────────────────────────────────────────────
-function NoteFormDialog({ open, onClose, note, leads, onSaved }) {
+function NoteFormDialog({
+  open,
+  onClose,
+  note,
+  leads,
+  leadsLoading,
+  leadsError,
+  onRetryLeads,
+  onSaved,
+}) {
   const isEditing = Boolean(note);
+  const [saveError, setSaveError] = useState("");
 
   const {
     register,
@@ -176,11 +194,11 @@ function NoteFormDialog({ open, onClose, note, leads, onSaved }) {
   }, [open, note, reset]);
 
   const onSubmit = async (values) => {
+    setSaveError("");
     const payload = {
-      content: values.content,
-      pinned: values.pinned,
-      // Pass lead id only if selected; undefined removes the field on update
-      lead: values.lead || undefined,
+      content: values.content.trim(),
+      pinned: Boolean(values.pinned),
+      lead: values.lead || null,
     };
 
     try {
@@ -193,7 +211,7 @@ function NoteFormDialog({ open, onClose, note, leads, onSaved }) {
       }
       onSaved();
     } catch (err) {
-      toast.error(err.message ?? "Could not save note");
+      setSaveError(err.message || "Could not save note");
     }
   };
 
@@ -202,9 +220,7 @@ function NoteFormDialog({ open, onClose, note, leads, onSaved }) {
       open={open}
       onClose={onClose}
       title={isEditing ? "Edit note" : "New note"}
-      description={
-        isEditing ? "Update your note below." : "Add a note linked to a lead or contact."
-      }
+      description={isEditing ? "Update your note below." : "Add a note linked to a lead."}
     >
       <form onSubmit={handleSubmit(onSubmit)} className="flex flex-col gap-4 mt-2">
         {/* Content */}
@@ -218,7 +234,7 @@ function NoteFormDialog({ open, onClose, note, leads, onSaved }) {
 
         {/* Lead picker */}
         <Field label="Link to lead">
-          <Select {...register("lead")}>
+          <Select disabled={leadsLoading} {...register("lead")}>
             <option value="">No linked lead</option>
             {leads.map((l) => (
               <option key={l._id} value={l._id}>
@@ -227,6 +243,14 @@ function NoteFormDialog({ open, onClose, note, leads, onSaved }) {
             ))}
           </Select>
         </Field>
+        {leadsError && (
+          <div role="alert" className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-rose-50 p-3 text-sm text-rose-700">
+            <span>{leadsError}</span>
+            <Button type="button" size="sm" variant="outline" onClick={onRetryLeads}>
+              Retry leads
+            </Button>
+          </div>
+        )}
 
         {/* Pinned pill toggle */}
         <label className="flex cursor-pointer items-center gap-3 rounded-xl border border-line bg-surface-muted/40 px-4 py-3 transition hover:bg-surface-muted/70">
@@ -243,6 +267,11 @@ function NoteFormDialog({ open, onClose, note, leads, onSaved }) {
         </label>
 
         {/* Actions */}
+        {saveError && (
+          <p role="alert" className="rounded-xl bg-rose-50 p-3 text-sm text-rose-700">
+            {saveError}
+          </p>
+        )}
         <div className="flex gap-3 pt-1">
           <Button type="button" variant="outline" className="flex-1" onClick={onClose}>
             Cancel
@@ -258,41 +287,137 @@ function NoteFormDialog({ open, onClose, note, leads, onSaved }) {
 
 // ── Page ───────────────────────────────────────────────────────────────────────
 export default function Notes() {
-  // ── Data ─────────────────────────────────────────────────────────────────
-  const [notes, setNotes] = useState(null);  // null = loading
-  const [leads, setLeads] = useState([]);    // lead picker options
-
-  // ── UI state ──────────────────────────────────────────────────────────────
+  const [notes, setNotes] = useState(null);
+  const [summary, setSummary] = useState(null);
+  const [summaryError, setSummaryError] = useState("");
+  const [leads, setLeads] = useState([]);
+  const [leadsLoading, setLeadsLoading] = useState(true);
+  const [leadsError, setLeadsError] = useState("");
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState("");
   const [search, setSearch] = useState("");
-  const [filter, setFilter] = useState("all"); // "all" | "pinned" | "linked" | "unlinked"
+  const [searchQuery, setSearchQuery] = useState("");
+  const [filter, setFilter] = useState("all");
+  const [pagination, setPagination] = useState({
+    page: 1,
+    limit: 12,
+    total: 0,
+    pages: 0,
+  });
   const [formOpen, setFormOpen] = useState(false);
   const [editing, setEditing] = useState(null);
   const [toDelete, setToDelete] = useState(null);
   const [deleting, setDeleting] = useState(false);
+  const [pinning, setPinning] = useState({});
+  const requestId = useRef(0);
+  const { user } = useAuth();
+  const canDelete = user?.role === "owner";
 
-  // ── Fetch ─────────────────────────────────────────────────────────────────
-  const load = () => {
-    setNotes(null);
-    notesApi.list().then((res) => setNotes(res.notes)).catch(() => setNotes([]));
-  };
+  const loadNotes = useCallback(async () => {
+    const currentRequestId = ++requestId.current;
+    setLoading(true);
+    setLoadError("");
+    const params = {
+      page: pagination.page,
+      limit: pagination.limit,
+      sortBy: "updatedAt",
+      sortOrder: "desc",
+      ...(searchQuery.trim() ? { q: searchQuery.trim() } : {}),
+      ...(filter === "pinned" ? { isPinned: true } : {}),
+      ...(filter === "linked" ? { linked: true } : {}),
+      ...(filter === "unlinked" ? { linked: false } : {}),
+    };
+    try {
+      const response = await notesApi.list(params);
+      if (currentRequestId !== requestId.current) return;
+      const lastPage = Math.max(1, response.pages);
+      if (pagination.page > lastPage) {
+        setPagination((current) => ({ ...current, page: lastPage }));
+        return;
+      }
+      setNotes(response.notes);
+      setPagination((current) => ({
+        ...current,
+        page: response.page,
+        total: response.total,
+        pages: response.pages,
+      }));
+    } catch (error) {
+      if (currentRequestId !== requestId.current) return;
+      setNotes((current) => current || []);
+      setPagination((current) => ({ ...current, total: 0, pages: 0 }));
+      setLoadError(error.message || "Could not load notes");
+    } finally {
+      if (currentRequestId === requestId.current) setLoading(false);
+    }
+  }, [filter, pagination.limit, pagination.page, searchQuery]);
 
   useEffect(() => {
-    load();
-    leadsApi.list().then((res) => setLeads(res.leads ?? [])).catch(() => {});
+    let active = true;
+    void Promise.resolve().then(() => {
+      if (active) return loadNotes();
+      return undefined;
+    });
+    return () => {
+      active = false;
+      requestId.current += 1;
+    };
+  }, [loadNotes]);
+
+  const loadSummary = useCallback(async () => {
+    try {
+      const response = await notesApi.summary();
+      setSummary(response.summary);
+      setSummaryError("");
+    } catch (error) {
+      setSummaryError(error.message || "Could not load note summary");
+    }
   }, []);
 
-  // ── KPI counts (stable — independent of active filter) ───────────────────
+  useEffect(() => {
+    void Promise.resolve().then(loadSummary);
+  }, [loadSummary]);
+
+  const loadLeads = useCallback(async () => {
+    setLeadsLoading(true);
+    setLeadsError("");
+    try {
+      const response = await leadsApi.listAll({
+        sortBy: "name",
+        sortOrder: "asc",
+      });
+      setLeads(response.leads);
+    } catch (error) {
+      setLeadsError(error.message || "Could not load lead options");
+    } finally {
+      setLeadsLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void Promise.resolve().then(loadLeads);
+  }, [loadLeads]);
+
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      setSearchQuery(search);
+      setPagination((current) =>
+        current.page === 1 ? current : { ...current, page: 1 },
+      );
+    }, 300);
+    return () => clearTimeout(timer);
+  }, [search]);
+
   const kpis = useMemo(() => {
     const list = notes || [];
-    return {
-      total: list.length,
-      pinned: list.filter((n) => n.pinned).length,
-      linked: list.filter((n) => n.lead || n.contact).length,
-      unlinked: list.filter((n) => !n.lead && !n.contact).length,
+    return summary || {
+      total: pagination.total,
+      pinned: list.filter((note) => note.pinned).length,
+      linked: list.filter((note) => note.lead || note.contact).length,
+      unlinked: list.filter((note) => !note.lead && !note.contact).length,
     };
-  }, [notes]);
+  }, [notes, pagination.total, summary]);
 
-  // ── Quick-filter chip counts ──────────────────────────────────────────────
   const chipCounts = useMemo(() => ({
     all: kpis.total,
     pinned: kpis.pinned,
@@ -300,57 +425,102 @@ export default function Notes() {
     unlinked: kpis.unlinked,
   }), [kpis]);
 
-  // ── Client-side filtering (search + quick-filter chip) ───────────────────
-  const filtered = useMemo(() => {
-    if (!notes) return [];
-    let list = notes;
-
-    // Quick-filter chip
-    if (filter === "pinned") list = list.filter((n) => n.pinned);
-    else if (filter === "linked") list = list.filter((n) => n.lead || n.contact);
-    else if (filter === "unlinked") list = list.filter((n) => !n.lead && !n.contact);
-
-    // Content search
-    if (search.trim()) {
-      const q = search.toLowerCase();
-      list = list.filter((n) => n.content?.toLowerCase().includes(q));
-    }
-
-    return list;
-  }, [notes, filter, search]);
-
   const isActive = search.trim() || filter !== "all";
+  const leadById = useMemo(
+    () => new Map(leads.map((lead) => [lead._id, lead])),
+    [leads],
+  );
+  const filtered = useMemo(
+    () =>
+      (notes || []).map((note) => ({
+        ...note,
+        lead: note.lead
+          ? leadById.get(note.lead._id) || note.lead
+          : null,
+      })),
+    [leadById, notes],
+  );
 
-  // ── Handlers ──────────────────────────────────────────────────────────────
-  const openNew = () => { setEditing(null); setFormOpen(true); };
-  const openEdit = (note) => { setEditing(note); setFormOpen(true); };
-  const handleSaved = () => { setFormOpen(false); load(); };
+  const openNew = () => {
+    setEditing(null);
+    setFormOpen(true);
+  };
+  const openEdit = (note) => {
+    setEditing(note);
+    setFormOpen(true);
+  };
+  const handleSaved = () => {
+    setFormOpen(false);
+    void loadNotes();
+    void loadSummary();
+  };
 
   const handleTogglePin = async (note) => {
+    if (pinning[note._id]) return;
+    const nextPinned = !note.pinned;
+    setPinning((current) => ({ ...current, [note._id]: true }));
+    setNotes((current) =>
+      (current || []).map((item) =>
+        item._id === note._id
+          ? { ...item, pinned: nextPinned, isPinned: nextPinned }
+          : item,
+      ),
+    );
+    setSummary((current) =>
+      current
+        ? {
+            ...current,
+            pinned: Math.max(0, current.pinned + (nextPinned ? 1 : -1)),
+          }
+        : current,
+    );
     try {
-      await notesApi.update(note._id, { pinned: !note.pinned });
-      toast.success(note.pinned ? "Note unpinned" : "Note pinned");
-      load();
+      await notesApi.update(note._id, { pinned: nextPinned });
+      if (filter === "pinned" && !nextPinned) void loadNotes();
     } catch (err) {
-      toast.error(err.message ?? "Could not update note");
+      setNotes((current) =>
+        (current || []).map((item) =>
+          item._id === note._id
+            ? { ...item, pinned: note.pinned, isPinned: note.pinned }
+            : item,
+        ),
+      );
+      setSummary((current) =>
+        current
+          ? {
+              ...current,
+              pinned: Math.max(0, current.pinned + (nextPinned ? -1 : 1)),
+            }
+          : current,
+      );
+      toast.error(err.message || "Could not update note");
+    } finally {
+      setPinning((current) => ({ ...current, [note._id]: false }));
     }
   };
 
   const confirmDelete = async () => {
+    if (!toDelete) return;
     setDeleting(true);
     try {
       await notesApi.remove(toDelete._id);
       toast.success("Note deleted");
       setToDelete(null);
-      load();
+      void loadNotes();
+      void loadSummary();
     } catch (err) {
-      toast.error(err.message ?? "Could not delete note");
+      toast.error(err.message || "Could not delete note");
     } finally {
       setDeleting(false);
     }
   };
 
-  const clearAll = () => { setSearch(""); setFilter("all"); };
+  const clearAll = () => {
+    setSearch("");
+    setSearchQuery("");
+    setFilter("all");
+    setPagination((current) => ({ ...current, page: 1 }));
+  };
 
   // ── Render ────────────────────────────────────────────────────────────────
   return (
@@ -440,12 +610,39 @@ export default function Notes() {
               </button>
             )}
             <span className="text-sm text-ink-soft">
-              <span className="font-semibold text-ink">{filtered.length}</span> of{" "}
-              {notes?.length ?? 0}
+              Showing{" "}
+              <span className="font-semibold text-ink">
+                {filtered.length
+                  ? (pagination.page - 1) * pagination.limit + filtered.length
+                  : 0}
+              </span>{" "}
+              of {pagination.total}
             </span>
           </div>
         </div>
       </Card>
+
+      {loadError && (
+        <div role="alert" className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-rose-200 bg-rose-50 p-3 text-sm text-rose-700">
+          <span>{loadError}</span>
+          <Button type="button" size="sm" variant="outline" onClick={() => void loadNotes()} loading={loading}>
+            Retry
+          </Button>
+        </div>
+      )}
+      {summaryError && (
+        <div role="alert" className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-rose-200 bg-rose-50 p-3 text-sm text-rose-700">
+          <span>{summaryError}</span>
+          <Button type="button" size="sm" variant="outline" onClick={() => void loadSummary()}>
+            Retry summary
+          </Button>
+        </div>
+      )}
+      {loading && notes !== null && (
+        <div role="status" className="flex items-center gap-2 text-sm text-ink-soft">
+          <Spinner className="p-0" /> Updating notes…
+        </div>
+      )}
 
       {/* Masonry grid / loading / empty */}
       {notes === null ? (
@@ -476,6 +673,8 @@ export default function Notes() {
             <NoteCard
               key={note._id}
               note={note}
+              canDelete={canDelete}
+              pinning={!!pinning[note._id]}
               onEdit={openEdit}
               onDelete={setToDelete}
               onTogglePin={handleTogglePin}
@@ -484,12 +683,63 @@ export default function Notes() {
         </div>
       )}
 
+      {pagination.total > 0 && (
+        <Card className="flex flex-col gap-3 p-4 sm:flex-row sm:items-center sm:justify-between">
+          <label className="flex items-center gap-2 text-sm text-ink-soft">
+            Rows
+            <Select
+              value={pagination.limit}
+              onChange={(event) =>
+                setPagination((current) => ({
+                  ...current,
+                  limit: Number(event.target.value),
+                  page: 1,
+                }))
+              }
+              className="w-20"
+            >
+              {[12, 24, 48, 100].map((size) => (
+                <option key={size} value={size}>{size}</option>
+              ))}
+            </Select>
+          </label>
+          <div className="flex items-center justify-between gap-3 sm:justify-end">
+            <Button
+              type="button"
+              variant="outline"
+              disabled={pagination.page <= 1 || loading}
+              onClick={() =>
+                setPagination((current) => ({ ...current, page: current.page - 1 }))
+              }
+            >
+              Previous
+            </Button>
+            <span className="min-w-24 text-center text-sm text-ink-soft">
+              Page {pagination.page} of {pagination.pages}
+            </span>
+            <Button
+              type="button"
+              variant="outline"
+              disabled={pagination.page >= pagination.pages || loading}
+              onClick={() =>
+                setPagination((current) => ({ ...current, page: current.page + 1 }))
+              }
+            >
+              Next
+            </Button>
+          </div>
+        </Card>
+      )}
+
       {/* New / Edit dialog */}
       <NoteFormDialog
         open={formOpen}
         onClose={() => setFormOpen(false)}
         note={editing}
         leads={leads}
+        leadsLoading={leadsLoading}
+        leadsError={leadsError}
+        onRetryLeads={() => void loadLeads()}
         onSaved={handleSaved}
       />
 
