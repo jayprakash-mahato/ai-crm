@@ -489,8 +489,13 @@ export default function Contacts() {
       ) : (
         /* ── Table view ── */
         <Card className="overflow-hidden">
-          <div className="overflow-x-auto">
-            <table className="w-full text-sm">
+          <div
+            className="overflow-x-auto focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-brand-500/40"
+            role="region"
+            aria-label="Contacts table. Scroll horizontally to see all columns."
+            tabIndex={0}
+          >
+            <table className="w-full min-w-[760px] text-sm">
               <thead className="border-b border-line bg-surface-muted/40">
                 <tr className="text-left text-xs uppercase tracking-wide text-ink-soft">
                   <th className="px-6 py-3.5 font-medium">Contact</th>
@@ -811,7 +816,17 @@ function ContactTableRow({
     <tr
       data-flip-id={flipId}
       onClick={onOpen}
-      className="group cursor-pointer border-b border-line last:border-0 transition hover:bg-surface-muted/50"
+      onKeyDown={(event) => {
+        if (
+          event.target === event.currentTarget &&
+          (event.key === "Enter" || event.key === " ")
+        ) {
+          event.preventDefault();
+          onOpen();
+        }
+      }}
+      tabIndex={0}
+      className="group cursor-pointer border-b border-line transition hover:bg-surface-muted/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-brand-500 last:border-0"
     >
       {/* Contact (avatar + name + company) */}
       <td className="px-6 py-3.5">

@@ -21,3 +21,16 @@ export function ProtectedRoute({ children }) {
 
   return children;
 }
+
+export function RoleRoute({ children, roles }) {
+  const { user } = useAuth();
+  if (!roles.includes(user?.role)) {
+    return (
+      <Navigate
+        to={user?.role === "owner" ? "/" : "/my-dashboard"}
+        replace
+      />
+    );
+  }
+  return children;
+}

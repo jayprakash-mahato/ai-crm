@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Link, useNavigate, useLocation } from "react-router-dom";
+import { useNavigate, useLocation } from "react-router-dom";
 import { useForm } from "react-hook-form";
 import { toast } from "sonner";
 import { Mail, Lock } from "lucide-react";
@@ -70,10 +70,7 @@ export default function Login() {
       </form>
 
       <p className="mt-6 text-center text-sm text-ink-soft">
-        Don't have an account?{" "}
-        <Link to="/register" className="font-semibold text-brand-700 hover:underline">
-          Create one
-        </Link>
+        Accounts are provisioned by your workspace administrator.
       </p>
     </AuthShell>
   );

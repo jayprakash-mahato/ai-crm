@@ -1,4 +1,4 @@
-import { NavLink, useNavigate } from "react-router-dom";
+import { useNavigate } from "react-router-dom";
 import { Search, Bell, Menu, ChevronDown, User, LogOut, Sparkles } from "lucide-react";
 import {
   Avatar,
@@ -9,30 +9,19 @@ import {
   DropdownSeparator,
 } from "../ui";
 import { useAuth } from "../../context/AuthContext";
-import { cn } from "../../lib/utils";
 
-/* Centered text links — a subset of the primary nav, rendered in a white pill
-   exactly like the reference top bar. */
-const LINKS = [
-  { to: "/", label: "Dashboard", end: true },
-  { to: "/leads", label: "Leads" },
-  { to: "/pipeline", label: "Pipeline" },
-  { to: "/contacts", label: "Contacts" },
-  { to: "/tasks", label: "Follow-ups" },
-];
-
-export function TopNav({ onMenuClick }) {
+export function TopNav({ onMenuClick, menuExpanded = false }) {
   const { user, logout } = useAuth();
   const navigate = useNavigate();
 
   return (
     <header className="flex items-center gap-3">
       {/* Brand */}
-      <div className="flex items-center gap-2.5 pr-2">
+      <div className="flex items-center gap-2.5 pr-2 lg:hidden">
         <div className="brand-gradient flex h-9 w-9 items-center justify-center rounded-xl text-white">
           <Sparkles className="h-5 w-5" />
         </div>
-        <span className="hidden font-display text-lg font-bold text-ink sm:block">
+        <span className="font-display text-lg font-bold text-ink">
           TTP CRM
         </span>
       </div>
@@ -40,32 +29,13 @@ export function TopNav({ onMenuClick }) {
       {/* Mobile menu toggle */}
       <button
         onClick={onMenuClick}
-        className="rounded-xl p-2 text-ink-soft hover:bg-surface-muted lg:hidden"
+        className="rounded-xl p-2 text-ink-soft transition hover:bg-surface-muted hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500/40 lg:hidden"
         aria-label="Open menu"
+        aria-expanded={menuExpanded}
+        aria-controls="mobile-navigation"
       >
         <Menu className="h-5 w-5" />
       </button>
-
-      {/* Centered nav pill */}
-      <nav className="mx-auto hidden items-center gap-1 rounded-full bg-surface p-1.5 shadow-[var(--shadow-soft)] lg:flex">
-        {LINKS.map(({ to, label, end }) => (
-          <NavLink
-            key={to}
-            to={to}
-            end={end}
-            className={({ isActive }) =>
-              cn(
-                "rounded-full px-5 py-2 text-sm font-medium transition",
-                isActive
-                  ? "bg-surface-muted text-ink shadow-sm"
-                  : "text-ink-soft hover:text-ink"
-              )
-            }
-          >
-            {label}
-          </NavLink>
-        ))}
-      </nav>
 
       {/* Right cluster */}
       <div className="ml-auto flex items-center gap-2">

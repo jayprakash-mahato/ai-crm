@@ -52,7 +52,7 @@ const accessTokenFrom = (body) => {
 };
 
 test(
-  "registration, login, refresh rotation, replay revocation, and logout APIs",
+  "admin login, refresh rotation, replay revocation, and logout APIs",
   { skip: !testMongoUri && "Set TEST_MONGO_URI to run MongoDB auth integration tests" },
   async (t) => {
     await mongoose.connect(testMongoUri);
@@ -91,16 +91,17 @@ test(
       password: "Asecurepassword123",
     };
 
-    const registration = await send("/register", {
+    await User.create({ ...credentials, role: "owner" });
+    const adminLogin = await send("/login", {
       method: "POST",
-      body: credentials,
+      body: { email: credentials.email, password: credentials.password },
     });
-    assert.equal(registration.status, 201);
-    const registeredBody = await registration.json();
+    assert.equal(adminLogin.status, 200);
+    const registeredBody = await adminLogin.json();
     assert.equal(registeredBody.success, true);
     assert.equal("password" in registeredBody.user, false);
     assert.equal("refreshToken" in registeredBody, false);
-    const registrationCookie = cookieFrom(registration);
+    const registrationCookie = cookieFrom(adminLogin);
     const registrationAccessToken = accessTokenFrom(registeredBody);
     const accessClaims = jwt.decode(registrationAccessToken);
     assert.equal(typeof accessClaims.sid, "string");
@@ -109,16 +110,21 @@ test(
     assert.notEqual(user.password, credentials.password);
     assert.equal(await user.matchPassword(credentials.password), true);
 
-    const otherOwnerRegistration = await send("/register", {
+    const otherOwnerCredentials = {
+      name: "Other Workspace Owner",
+      email: `other-owner-${Date.now()}@example.com`,
+      password: "Asecurepassword123",
+    };
+    await User.create({ ...otherOwnerCredentials, role: "owner" });
+    const otherOwnerLogin = await send("/login", {
       method: "POST",
       body: {
-        name: "Other Workspace Owner",
-        email: `other-owner-${Date.now()}@example.com`,
-        password: "Asecurepassword123",
+        email: otherOwnerCredentials.email,
+        password: otherOwnerCredentials.password,
       },
     });
-    assert.equal(otherOwnerRegistration.status, 201);
-    const otherOwnerBody = await otherOwnerRegistration.json();
+    assert.equal(otherOwnerLogin.status, 200);
+    const otherOwnerBody = await otherOwnerLogin.json();
     const otherOwnerToken = accessTokenFrom(otherOwnerBody);
 
     const ownerHeaders = {
@@ -1262,7 +1268,7 @@ test(
       method: "POST",
       body: credentials,
     });
-    assert.equal(duplicateRegistration.status, 409);
+    assert.equal(duplicateRegistration.status, 403);
 
     const wrongPassword = await send("/login", {
       method: "POST",

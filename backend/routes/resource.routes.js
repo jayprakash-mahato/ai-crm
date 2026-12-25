@@ -6,9 +6,10 @@ import {
 } from "../middleware/auth.middleware.js";
 import { validateObjectIdParam } from "../middleware/validation.middleware.js";
 
-export const createResourceRouter = (controller) => {
+export const createResourceRouter = (controller, { ownerOnly = false } = {}) => {
   const router = Router();
   router.use(requireAuth, requireWorkspaceMembership);
+  if (ownerOnly) router.use(requireOwner);
   router.get("/", controller.list);
   router.post("/", controller.validateCreate, controller.create);
   router.get("/:id", validateObjectIdParam(), controller.get);

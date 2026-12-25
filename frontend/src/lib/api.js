@@ -5,15 +5,44 @@ export const TOKEN_KEY = "ttp_crm_token";
 const baseURL = import.meta.env.VITE_API_URL || "http://localhost:8000/api";
 const refreshURL = `${baseURL.replace(/\/$/, "")}/auth/refresh`;
 let refreshRequest = null;
+let accessToken = null;
+
+export const setAccessToken = (token) => {
+  if (typeof token !== "string" || token.length === 0) {
+    throw new TypeError("An access token is required");
+  }
+  accessToken = token;
+};
+
+export const clearAccessToken = () => {
+  accessToken = null;
+};
 
 const api = axios.create({
   baseURL,
   withCredentials: true,
 });
 
+export const refreshAccessToken = () => {
+  if (!refreshRequest) {
+    refreshRequest = axios
+      .post(refreshURL, {}, { withCredentials: true })
+      .then(({ data }) => {
+        if (typeof data?.token !== "string") {
+          throw new Error("Refresh response did not include an access token");
+        }
+        setAccessToken(data.token);
+        return data;
+      })
+      .finally(() => {
+        refreshRequest = null;
+      });
+  }
+  return refreshRequest;
+};
+
 api.interceptors.request.use((config) => {
-  const token = localStorage.getItem(TOKEN_KEY);
-  if (token) config.headers.Authorization = `Bearer ${token}`;
+  if (accessToken) config.headers.Authorization = `Bearer ${accessToken}`;
   return config;
 });
 
@@ -33,30 +62,16 @@ api.interceptors.response.use(
     ) {
       config._retry = true;
       try {
-        if (!refreshRequest) {
-          refreshRequest = axios
-            .post(refreshURL, {}, { withCredentials: true })
-            .then(({ data }) => {
-              if (typeof data?.token !== "string") {
-                throw new Error("Refresh response did not include an access token");
-              }
-              localStorage.setItem(TOKEN_KEY, data.token);
-              return data;
-            })
-            .finally(() => {
-              refreshRequest = null;
-            });
-        }
-        await refreshRequest;
+        await refreshAccessToken();
         return api(config);
       } catch (refreshError) {
-        localStorage.removeItem(TOKEN_KEY);
+        clearAccessToken();
         return Promise.reject(toApiError(refreshError));
       }
     }
 
     if (error.response?.status === 401 && config?.url === "/auth/me") {
-      localStorage.removeItem(TOKEN_KEY);
+      clearAccessToken();
     }
     return Promise.reject(toApiError(error));
   },

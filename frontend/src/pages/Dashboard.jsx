@@ -83,7 +83,12 @@ function PipelineEngagementChart({ data }) {
     return <ChartEmpty>No leads were created in this date range.</ChartEmpty>;
   }
   return (
-    <ResponsiveContainer width="100%" height={280}>
+    <ResponsiveContainer
+      width="100%"
+      height={280}
+      minWidth={0}
+      initialDimension={{ width: 320, height: 280 }}
+    >
       <BarChart data={data} margin={{ top: 8, right: 12, left: -16, bottom: 4 }}>
         <CartesianGrid vertical={false} stroke="#e8eef3" strokeDasharray="4 4" />
         <XAxis dataKey="stage" axisLine={false} tickLine={false} tick={{ fill: "#64748b", fontSize: 12 }} />
@@ -104,7 +109,12 @@ function RevenueTrendChart({ data }) {
     return <ChartEmpty>No won revenue was updated in this date range.</ChartEmpty>;
   }
   return (
-    <ResponsiveContainer width="100%" height={280}>
+    <ResponsiveContainer
+      width="100%"
+      height={280}
+      minWidth={0}
+      initialDimension={{ width: 320, height: 280 }}
+    >
       <AreaChart data={data} margin={{ top: 12, right: 12, left: 2, bottom: 4 }}>
         <defs>
           <linearGradient id="wonRevenueFill" x1="0" y1="0" x2="0" y2="1">
@@ -129,7 +139,12 @@ function SourceChart({ data }) {
   return (
     <div className="grid items-center gap-4 sm:grid-cols-[minmax(150px,1fr)_1fr]">
       <div className="relative mx-auto h-56 w-full max-w-64">
-        <ResponsiveContainer width="100%" height="100%">
+        <ResponsiveContainer
+          width="100%"
+          height="100%"
+          minWidth={0}
+          initialDimension={{ width: 224, height: 224 }}
+        >
           <PieChart>
             <Pie data={data} dataKey="count" nameKey="source" innerRadius={62} outerRadius={92} paddingAngle={2} stroke="none">
               {data.map((item, index) => (

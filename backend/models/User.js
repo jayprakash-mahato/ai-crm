@@ -8,6 +8,11 @@ const userSchema = new mongoose.Schema(
       ref: "User",
       required: true,
     },
+    createdBy: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "User",
+      default: null,
+    },
     name:{
         type:String,
         required:[true,"Name is Required"],
@@ -26,7 +31,7 @@ const userSchema = new mongoose.Schema(
     password:{
         type:String,
         required:[true,"Password is Required"],
-        minlength:[6,"Password Must Be Atleast 6 Character"],
+        minlength:[12,"Password Must Be Atleast 12 Characters"],
         select:false,
     },
     role:{
@@ -39,6 +44,24 @@ const userSchema = new mongoose.Schema(
         trim:true,
         default:"",
         maxlength:160,
+    },
+    department: {
+      type: String,
+      trim: true,
+      default: "",
+      maxlength: 120,
+    },
+    designation: {
+      type: String,
+      trim: true,
+      default: "",
+      maxlength: 120,
+    },
+    profileImage: {
+      type: String,
+      trim: true,
+      default: "",
+      maxlength: 2048,
     },
     avatar:{
         type:String,

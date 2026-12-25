@@ -11,12 +11,12 @@ export const SALES_INSIGHTS_SCHEMA = {
     healthScore: { type: "integer", minimum: 0, maximum: 100 },
     observations: {
       type: "array",
-      maxItems: 6,
+      maxItems: 3,
       items: {
         type: "object",
         properties: {
-          title: { type: "string", minLength: 1, maxLength: 120 },
-          description: { type: "string", minLength: 1, maxLength: 500 },
+          title: { type: "string", minLength: 1, maxLength: 100 },
+          description: { type: "string", minLength: 1, maxLength: 240 },
           impact: { type: "string", enum: ["low", "medium", "high"] },
         },
         required: ["title", "description", "impact"],
@@ -25,14 +25,14 @@ export const SALES_INSIGHTS_SCHEMA = {
     },
     recommendations: {
       type: "array",
-      maxItems: 6,
+      maxItems: 3,
       items: {
         type: "object",
         properties: {
-          title: { type: "string", minLength: 1, maxLength: 120 },
-          description: { type: "string", minLength: 1, maxLength: 500 },
+          title: { type: "string", minLength: 1, maxLength: 100 },
+          description: { type: "string", minLength: 1, maxLength: 240 },
           priority: { type: "string", enum: ["low", "medium", "high"] },
-          action: { type: "string", minLength: 1, maxLength: 500 },
+          action: { type: "string", minLength: 1, maxLength: 240 },
         },
         required: ["title", "description", "priority", "action"],
         additionalProperties: false,
@@ -51,6 +51,7 @@ const SALES_INSIGHTS_SYSTEM_INSTRUCTION = [
   "Use the supplied conversion rate exactly and do not recalculate it with a different denominator.",
   "If metrics are empty or insufficient, explicitly say evidence is limited and recommend recording more CRM data rather than guessing.",
   "Health score is a concise directional assessment based only on the supplied workspace metrics, not a forecast or benchmark.",
+  "Return no more than three observations and three recommendations, and keep every field concise.",
   "Return only the requested JSON object.",
 ].join(" ");
 

@@ -1,10 +1,6 @@
 @import "tailwindcss";
 
-/* ─────────────────────────────────────────────────────────────
-   Quixotic CRM — design tokens (Tailwind v4 @theme)
-   A muted "fintech sage" palette inspired by the reference UI:
-   soft gray canvas, white cards, forest-green brand accent.
-   ───────────────────────────────────────────────────────────── */
+/* CRM design tokens */
 @theme {
   /* Brand sky-blue scale */
   --color-brand-50: #f0f9ff;
@@ -18,25 +14,25 @@
   --color-brand-800: #075985;
   --color-brand-900: #0c4a6e;
 
-  /* Semantic surfaces — white canvas, cards defined by a hairline + shadow */
-  --color-canvas: #ffffff;
+  /* Cool, airy surfaces keep the sky-blue brand present without overpowering data. */
+  --color-canvas: #f6faff;
   --color-surface: #ffffff;
-  --color-surface-muted: #f1f5f9;
+  --color-surface-muted: #f0f6fb;
   --color-ink: #0f172a;
-  --color-ink-soft: #64748b;
-  --color-line: #e8eef3;
+  --color-ink-soft: #5f7085;
+  --color-line: #e2ebf3;
 
   /* Typography */
   --font-sans: "Inter", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
   --font-display: "Sora", "Inter", system-ui, sans-serif;
 
-  /* Radii & shadows — soft, rounded SaaS feel */
+  /* Radii & shadows */
   --radius-xl: 1rem;
   --radius-2xl: 1.5rem;
   --radius-3xl: 2rem;
-  --shadow-card: 0 1px 2px rgba(16, 24, 40, 0.04), 0 8px 24px -12px rgba(16, 24, 40, 0.12);
-  --shadow-soft: 0 1px 3px rgba(16, 24, 40, 0.06), 0 1px 2px rgba(16, 24, 40, 0.04);
-  --shadow-pop: 0 12px 40px -12px rgba(16, 24, 40, 0.25);
+  --shadow-card: 0 1px 2px rgba(15, 23, 42, 0.03), 0 8px 24px -16px rgba(15, 50, 80, 0.18);
+  --shadow-soft: 0 1px 3px rgba(15, 23, 42, 0.05), 0 1px 2px rgba(15, 23, 42, 0.03);
+  --shadow-pop: 0 16px 48px -16px rgba(15, 23, 42, 0.28);
 }
 
 /* Base resets ─────────────────────────────────────────────── */
@@ -60,25 +56,36 @@ body {
   text-rendering: optimizeLegibility;
 }
 
-/* Headings use the display font for a more premium, branded feel */
 h1, h2, h3, h4 {
   font-family: var(--font-display);
   letter-spacing: -0.02em;
 }
 
-/* Custom slim scrollbars to match the polished aesthetic */
+button,
+a,
+input,
+select,
+textarea {
+  -webkit-tap-highlight-color: transparent;
+}
+
+:focus-visible {
+  outline: 2px solid var(--color-brand-500);
+  outline-offset: 2px;
+}
+
 ::-webkit-scrollbar {
   width: 10px;
   height: 10px;
 }
 ::-webkit-scrollbar-thumb {
-  background: #d4d8d5;
+  background: #cbd9e5;
   border-radius: 999px;
   border: 3px solid transparent;
   background-clip: content-box;
 }
 ::-webkit-scrollbar-thumb:hover {
-  background: #b9bfba;
+  background: #a9bfd1;
   background-clip: content-box;
 }
 
@@ -89,7 +96,6 @@ h1, h2, h3, h4 {
     border-radius: var(--radius-2xl);
     box-shadow: var(--shadow-card);
   }
-  /* Sky-blue brand gradient used for primary surfaces (buttons, CTAs, hero). */
   .brand-gradient {
     background-image: linear-gradient(
       135deg,
@@ -117,5 +123,16 @@ h1, h2, h3, h4 {
   }
   .animate-fade-up {
     animation: fade-up 0.35s cubic-bezier(0.16, 1, 0.3, 1) both;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    scroll-behavior: auto !important;
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
   }
 }

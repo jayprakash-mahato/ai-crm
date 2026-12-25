@@ -1,4 +1,4 @@
-import { useEffect } from "react";
+import { useEffect, useId } from "react";
 import { createPortal } from "react-dom";
 import { X } from "lucide-react";
 import { cn } from "../../lib/utils";
@@ -8,6 +8,9 @@ import { cn } from "../../lib/utils";
  * Closes on Escape and overlay click; locks body scroll while open.
  */
 export function Dialog({ open, onClose, title, description, children, className }) {
+  const titleId = useId();
+  const descriptionId = useId();
+
   useEffect(() => {
     if (!open) return;
     const onKey = (e) => e.key === "Escape" && onClose?.();
@@ -30,6 +33,9 @@ export function Dialog({ open, onClose, title, description, children, className 
       <div
         role="dialog"
         aria-modal="true"
+        aria-labelledby={title ? titleId : undefined}
+        aria-describedby={description ? descriptionId : undefined}
+        aria-label={title ? undefined : "Dialog"}
         className={cn(
           "relative z-10 w-full max-w-lg bg-surface rounded-3xl shadow-[var(--shadow-pop)] animate-fade-up max-h-[90vh] overflow-y-auto no-scrollbar",
           className
@@ -38,9 +44,9 @@ export function Dialog({ open, onClose, title, description, children, className 
         {(title || onClose) && (
           <div className="flex items-start justify-between gap-4 p-6 pb-2">
             <div>
-              {title && <h3 className="text-lg font-semibold text-ink">{title}</h3>}
+              {title && <h3 id={titleId} className="text-lg font-semibold text-ink">{title}</h3>}
               {description && (
-                <p className="text-sm text-ink-soft mt-1">{description}</p>
+                <p id={descriptionId} className="text-sm text-ink-soft mt-1">{description}</p>
               )}
             </div>
             <button
@@ -63,6 +69,8 @@ export function Dialog({ open, onClose, title, description, children, className 
  * Right-side slide-over drawer (used for record detail panels).
  */
 export function Drawer({ open, onClose, title, children, className }) {
+  const titleId = useId();
+
   useEffect(() => {
     if (!open) return;
     const onKey = (e) => e.key === "Escape" && onClose?.();
@@ -80,6 +88,9 @@ export function Drawer({ open, onClose, title, children, className }) {
     <div className="fixed inset-0 z-50">
       <div className="absolute inset-0 bg-ink/40 backdrop-blur-sm" onClick={onClose} />
       <div
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby={titleId}
         className={cn(
           "absolute right-0 top-0 h-full w-full max-w-md bg-canvas shadow-[var(--shadow-pop)] overflow-y-auto no-scrollbar",
           "animate-[slidein_.3s_cubic-bezier(.16,1,.3,1)]",
@@ -89,7 +100,7 @@ export function Drawer({ open, onClose, title, children, className }) {
       >
         <style>{`@keyframes slidein{from{transform:translateX(24px);opacity:.6}to{transform:translateX(0);opacity:1}}`}</style>
         <div className="sticky top-0 z-10 flex items-center justify-between bg-canvas/90 backdrop-blur px-6 py-4 border-b border-line">
-          <h3 className="text-lg font-semibold text-ink">{title}</h3>
+          <h3 id={titleId} className="text-lg font-semibold text-ink">{title}</h3>
           <button
             onClick={onClose}
             className="text-ink-soft hover:text-ink rounded-lg p-1 hover:bg-surface-muted transition"

@@ -22,6 +22,7 @@ export const createTenantUser = async ({
 }) => {
   const user = await User.create({
     ownerId,
+    createdBy: actorId,
     role: "user",
     name,
     email: email.trim().toLowerCase(),

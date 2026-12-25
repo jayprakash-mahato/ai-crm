@@ -5,6 +5,8 @@ export const ACTIVITY_ENTITY_TYPES = [
   "contact",
   "note",
   "task",
+  "project",
+  "projectTask",
   "user",
 ];
 

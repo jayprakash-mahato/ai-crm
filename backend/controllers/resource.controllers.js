@@ -158,7 +158,7 @@ export const activityController = createCrudController({
   fields: [],
   filters: ["entityType", "entityId", "actorId"],
   enumFilters: {
-    entityType: ["lead", "contact", "note", "task", "user"],
+    entityType: ["lead", "contact", "note", "task", "project", "projectTask", "user"],
   },
   searchFields: ["summary", "action"],
   sortFields: ["createdAt"],

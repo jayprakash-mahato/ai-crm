@@ -78,11 +78,11 @@ export default function Register() {
             <Lock className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-ink-soft" />
             <Input
               type="password"
-              placeholder="At least 6 characters"
+              placeholder="At least 12 characters"
               className="pl-9"
               {...register("password", {
                 required: "Password is required",
-                minLength: { value: 6, message: "Minimum 6 characters" },
+                minLength: { value: 12, message: "Minimum 12 characters" },
               })}
             />
           </div>

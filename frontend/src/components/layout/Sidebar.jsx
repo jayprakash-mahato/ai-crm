@@ -9,25 +9,38 @@ import {
   Settings,
   LogOut,
   Sparkles,
+  FolderKanban,
+  ClipboardCheck,
+  UserRound,
 } from "lucide-react";
 import { cn } from "../../lib/utils";
 import { useAuth } from "../../context/AuthContext";
 
-/* Primary navigation — icon + label rail, matching the reference sidebar. */
-const NAV = [
+const ADMIN_NAV = [
   { to: "/", label: "Dashboard", icon: LayoutGrid, end: true },
   { to: "/leads", label: "Leads", icon: Users },
   { to: "/contacts", label: "Contacts", icon: Contact2 },
   { to: "/pipeline", label: "Pipeline", icon: KanbanSquare },
   { to: "/notes", label: "Notes", icon: StickyNote },
   { to: "/tasks", label: "Follow-ups", icon: CalendarCheck },
+  { to: "/employees", label: "Employees", icon: UserRound },
+  { to: "/projects", label: "Projects", icon: FolderKanban },
+  { to: "/project-tasks", label: "Project tasks", icon: ClipboardCheck },
 ];
 
-export function Sidebar({ onNavigate }) {
-  const { logout } = useAuth();
+const EMPLOYEE_NAV = [
+  { to: "/my-dashboard", label: "My Dashboard", icon: LayoutGrid, end: true },
+  { to: "/my-projects", label: "My Projects", icon: FolderKanban },
+  { to: "/my-tasks", label: "My Tasks", icon: ClipboardCheck },
+];
+
+export function Sidebar({ onNavigate, className }) {
+  const { user, logout } = useAuth();
+  const isAdmin = user?.role === "owner";
+  const navigation = isAdmin ? ADMIN_NAV : EMPLOYEE_NAV;
 
   return (
-    <aside className="flex h-full w-64 flex-col bg-surface border-r border-line">
+    <aside className={cn("flex h-full flex-col border-r border-line bg-surface", className)}>
       {/* Brand */}
       <div className="flex items-center gap-2.5 px-6 py-6">
         <div className="brand-gradient flex h-9 w-9 items-center justify-center rounded-xl text-white">
@@ -37,8 +50,8 @@ export function Sidebar({ onNavigate }) {
       </div>
 
       {/* Nav links */}
-      <nav className="flex-1 space-y-1 px-3">
-        {NAV.map(({ to, label, icon: Icon, end }) => (
+      <nav aria-label="Main navigation" className="flex-1 space-y-1 px-3">
+        {navigation.map(({ to, label, icon: Icon, end }) => (
           <NavLink
             key={to}
             to={to}
@@ -62,7 +75,7 @@ export function Sidebar({ onNavigate }) {
       {/* Footer actions */}
       <div className="space-y-1 border-t border-line p-3">
         <NavLink
-          to="/settings"
+          to={isAdmin ? "/settings" : "/profile"}
           onClick={onNavigate}
           className={({ isActive }) =>
             cn(
@@ -73,11 +86,18 @@ export function Sidebar({ onNavigate }) {
             )
           }
         >
-          <Settings className="h-[18px] w-[18px]" />
-          Settings
+          {isAdmin ? (
+            <Settings className="h-[18px] w-[18px]" />
+          ) : (
+            <UserRound className="h-[18px] w-[18px]" />
+          )}
+          {isAdmin ? "Settings" : "Profile"}
         </NavLink>
         <button
-          onClick={logout}
+          onClick={() => {
+            onNavigate?.();
+            logout();
+          }}
           className="flex w-full items-center gap-3 rounded-xl px-3.5 py-2.5 text-sm font-medium text-ink-soft transition hover:bg-rose-50 hover:text-rose-600"
         >
           <LogOut className="h-[18px] w-[18px]" />

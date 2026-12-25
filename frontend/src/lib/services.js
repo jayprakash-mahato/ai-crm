@@ -10,6 +10,17 @@ const clone = (d) => JSON.parse(JSON.stringify(d));
 // Resolve like a network call would: a short delay + a fresh copy of the data.
 const reply = (data, ms = 250) =>
   new Promise((resolve) => setTimeout(() => resolve(clone(data)), ms));
+const listAllPages = async (list, key, params = {}) => {
+  const items = [];
+  let page = 1;
+  let response;
+  do {
+    response = await list({ ...params, page, limit: 100 });
+    items.push(...response[key]);
+    page += 1;
+  } while (page <= response.pages);
+  return { ...response, [key]: items, count: items.length, total: items.length };
+};
 const SALES_INSIGHTS_CACHE_MS = 60 * 1000;
 const salesInsightsCache = new Map();
 const pendingSalesInsights = new Map();
@@ -80,6 +91,39 @@ export const leadsApi = {
 
 export const usersApi = {
   assignees: () => api.get("/users/assignees"),
+};
+
+export const employeesApi = {
+  list: (params = {}) => api.get("/admin/employees", { params }),
+  listAll: (params = {}) => listAllPages(employeesApi.list, "employees", params),
+  get: (id) => api.get(`/admin/employees/${id}`),
+  create: (data) => api.post("/admin/employees", data),
+  update: (id, data) => api.put(`/admin/employees/${id}`, data),
+  setActive: (id, isActive) =>
+    api.patch(`/admin/employees/${id}/status`, { isActive }),
+};
+
+export const projectsApi = {
+  list: (params = {}) => api.get("/projects", { params }),
+  listAll: (params = {}) => listAllPages(projectsApi.list, "projects", params),
+  get: (id) => api.get(`/projects/${id}`),
+  create: (data) => api.post("/admin/projects", data),
+  update: (id, data) => api.put(`/admin/projects/${id}`, data),
+  remove: (id) => api.delete(`/admin/projects/${id}`),
+};
+
+export const projectTasksApi = {
+  list: (params = {}) => api.get("/project-tasks", { params }),
+  listAll: (params = {}) =>
+    listAllPages(projectTasksApi.list, "tasks", params),
+  get: (id) => api.get(`/project-tasks/${id}`),
+  create: (data) => api.post("/admin/project-tasks", data),
+  update: (id, data) => api.put(`/admin/project-tasks/${id}`, data),
+  remove: (id) => api.delete(`/admin/project-tasks/${id}`),
+  setStatus: (id, status) =>
+    api.patch(`/project-tasks/${id}/status`, { status }),
+  addComment: (id, content) =>
+    api.post(`/project-tasks/${id}/comments`, { content }),
 };
 
 /* ── Contacts ───────────────────────────────────────────────────────── */

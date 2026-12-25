@@ -119,9 +119,18 @@ export const parseAndValidateResponse = (outputText, validate) => {
     throw new ApiError(502, "Gemini returned no structured text");
   }
 
+  const text = outputText.trim();
+  const fencedJson = /^```(?:json)?\s*([\s\S]*?)\s*```$/i.exec(text);
+  const firstObject = text.indexOf("{");
+  const lastObject = text.lastIndexOf("}");
+  const candidate =
+    fencedJson?.[1] ??
+    (firstObject >= 0 && lastObject > firstObject
+      ? text.slice(firstObject, lastObject + 1)
+      : text);
   let output;
   try {
-    output = JSON.parse(outputText);
+    output = JSON.parse(candidate);
   } catch {
     throw new ApiError(502, "Gemini returned invalid JSON");
   }
@@ -148,13 +157,45 @@ export const mapGeminiProviderError = (error) => {
   ) {
     return new ApiError(504, "Gemini request timed out");
   }
-  if (error?.status === 429) {
-    return new ApiError(503, "Gemini is temporarily rate limited");
-  }
-  if (error?.status === 401 || error?.status === 403) {
+  const status = error?.status ?? error?.statusCode;
+  const message = typeof error?.message === "string" ? error.message : "";
+  if (
+    status === 401 ||
+    status === 403 ||
+    /api[_ -]?key.{0,40}(invalid|not valid)|invalid api key/i.test(message)
+  ) {
     return new ApiError(503, "Gemini API credentials are not accepted");
   }
+  if (status === 429) {
+    return new ApiError(503, "Gemini is temporarily rate limited");
+  }
+  if (status === 503) {
+    return new ApiError(503, "Gemini is temporarily unavailable");
+  }
+  if (status === 404) {
+    return new ApiError(503, "The configured Gemini model is unavailable");
+  }
   return new ApiError(502, "Gemini request failed");
+};
+
+export const shouldUseFallbackModel = (error) =>
+  (error?.status ?? error?.statusCode) === 503;
+
+const logProviderError = (error, model = env.geminiModel) => {
+  let message =
+    typeof error?.message === "string"
+      ? error.message.slice(0, 500)
+      : "Unknown Gemini provider error";
+  if (env.geminiApiKey) {
+    message = message.split(env.geminiApiKey).join("[REDACTED]");
+  }
+
+  console.error("Gemini provider request failed", {
+    model,
+    status: error?.status ?? error?.statusCode,
+    code: typeof error?.code === "string" ? error.code.slice(0, 100) : undefined,
+    message,
+  });
 };
 
 export const generateStructuredJson = async ({
@@ -165,11 +206,10 @@ export const generateStructuredJson = async ({
   const validate = compileResponseSchema(schema);
   const ai = getGeminiClient();
 
-  let interaction;
-  try {
-    interaction = await ai.interactions.create(
+  const createInteraction = (model) =>
+    ai.interactions.create(
       {
-        model: env.geminiModel,
+        model,
         input: prompt,
         ...(systemInstruction ? { system_instruction: systemInstruction } : {}),
         response_format: {
@@ -184,8 +224,30 @@ export const generateStructuredJson = async ({
       },
       { timeout_ms: env.geminiRequestTimeoutMs },
     );
+
+  let interaction;
+  try {
+    interaction = await createInteraction(env.geminiModel);
   } catch (error) {
-    throw mapGeminiProviderError(error);
+    logProviderError(error);
+    if (
+      !shouldUseFallbackModel(error) ||
+      !env.geminiFallbackModel ||
+      env.geminiFallbackModel === env.geminiModel
+    ) {
+      throw mapGeminiProviderError(error);
+    }
+
+    console.warn("Gemini primary model unavailable; trying fallback", {
+      primaryModel: env.geminiModel,
+      fallbackModel: env.geminiFallbackModel,
+    });
+    try {
+      interaction = await createInteraction(env.geminiFallbackModel);
+    } catch (fallbackError) {
+        logProviderError(fallbackError, env.geminiFallbackModel);
+      throw mapGeminiProviderError(fallbackError);
+    }
   }
 
   return parseAndValidateResponse(interaction.output_text, validate);

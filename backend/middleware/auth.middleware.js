@@ -93,3 +93,4 @@ export const requireRole = (...roles) => (req, _res, next) => {
 };
 
 export const requireOwner = requireRole("owner");
+export const requireAdmin = requireOwner;

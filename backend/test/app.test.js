@@ -36,9 +36,36 @@ test("HTTP routes use the standard success and error envelopes", async () => {
     assert.equal(validationResponse.message, "Request validation failed");
     assert.ok(Array.isArray(validationResponse.errors));
 
+    const disabledRegistration = await fetch(`${baseUrl}/api/auth/register`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        name: "Public Sign-up Attempt",
+        email: "public-signup@example.com",
+        password: "Asecurepassword123",
+      }),
+    });
+    assert.equal(disabledRegistration.status, 403);
+    assert.equal(
+      (await disabledRegistration.json()).message,
+      "Public registration is disabled. Ask an administrator to provision your account.",
+    );
+
     const protectedRoute = await fetch(`${baseUrl}/api/contacts`);
     assert.equal(protectedRoute.status, 401);
     assert.equal((await protectedRoute.json()).success, false);
+
+    for (const [path, method] of [
+      ["/api/admin/employees", "GET"],
+      ["/api/admin/projects", "POST"],
+      ["/api/admin/project-tasks", "POST"],
+      ["/api/projects", "GET"],
+      ["/api/project-tasks", "GET"],
+    ]) {
+      const response = await fetch(`${baseUrl}${path}`, { method });
+      assert.equal(response.status, 401, `${method} ${path} must require authentication`);
+      assert.equal((await response.json()).success, false);
+    }
 
     const unauthenticatedAiRequest = await fetch(
       `${baseUrl}/api/ai/generate-structured`,

@@ -57,9 +57,13 @@ export function Label({ className, children, ...props }) {
 export function Field({ label, error, children, className }) {
   return (
     <div className={className}>
-      {label && <Label>{label}</Label>}
-      {children}
-      {error && <p className="mt-1 text-xs text-rose-600">{error}</p>}
+      {label ? (
+        <label className="block text-sm font-medium text-ink">
+          <span className="mb-1.5 block">{label}</span>
+          {children}
+        </label>
+      ) : children}
+      {error && <p role="alert" className="mt-1 text-xs text-rose-600">{error}</p>}
     </div>
   );
 }

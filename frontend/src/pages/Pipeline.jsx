@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { Link } from "react-router-dom";
 import {
   DndContext,
   DragOverlay,
@@ -267,6 +268,21 @@ export default function Pipeline() {
         />
       </div>
 
+      {allLeads.length === 0 && (
+        <Card className="flex flex-col items-center gap-2 p-6 text-center sm:flex-row sm:justify-between sm:text-left">
+          <div>
+            <p className="font-semibold text-ink">Your pipeline is ready</p>
+            <p className="mt-1 text-sm text-ink-soft">Add a lead to start tracking opportunities by stage.</p>
+          </div>
+          <Link
+            to="/leads"
+            className="inline-flex h-10 items-center justify-center rounded-xl bg-brand-600 px-4 text-sm font-medium text-white transition hover:bg-brand-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500/40"
+          >
+            Add a lead
+          </Link>
+        </Card>
+      )}
+
       <DndContext
         sensors={sensors}
         collisionDetection={closestCorners}
@@ -284,7 +300,11 @@ export default function Pipeline() {
           setActiveId(null);
         }}
       >
-        <div className="flex gap-4 overflow-x-auto pb-4">
+        <div
+          role="region"
+          aria-label="Sales pipeline board"
+          className="no-scrollbar flex gap-4 overflow-x-auto pb-4"
+        >
           {PIPELINE_STAGES.map((stage) => (
             <Column key={stage} stage={stage} leads={board[stage]} disabled={saving} />
           ))}
@@ -301,7 +321,7 @@ export default function Pipeline() {
 /* ── KPI stat tile (matches Leads page pattern) ─────────────────────── */
 function StatTile({ icon: Icon, label, value, tint }) {
   return (
-    <Card className="p-4">
+    <Card className="p-4 transition duration-200 hover:-translate-y-0.5 hover:border-brand-200 hover:shadow-[var(--shadow-card)]">
       <div className="flex items-center gap-3">
         <div className={cn("flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl", tint)}>
           <Icon className="h-5 w-5" />
@@ -322,7 +342,7 @@ function Column({ stage, leads, disabled }) {
   const value = leads.reduce((s, l) => s + (l.value || 0), 0);
 
   return (
-    <div className="flex w-80 shrink-0 flex-col">
+    <div className="flex w-[85vw] max-w-80 shrink-0 flex-col">
       {/* Colored top accent bar */}
       <div className={cn("mb-2 h-1 w-full rounded-full", style.bar)} />
 
@@ -357,7 +377,9 @@ function Column({ stage, leads, disabled }) {
           ))}
         </SortableContext>
         {leads.length === 0 && (
-          <p className="mt-6 text-center text-xs text-ink-soft">Drop leads here</p>
+          <p className="mt-6 text-center text-xs text-ink-soft">
+            {isOver ? "Drop lead here" : "No leads in this stage"}
+          </p>
         )}
       </div>
     </div>
@@ -404,7 +426,7 @@ function LeadCard({ lead, dragHandle, overlay }) {
   return (
     <div
       className={cn(
-        "group rounded-2xl bg-surface p-3.5 shadow-[var(--shadow-soft)] transition border border-line/60",
+        "group rounded-2xl border border-line/70 bg-surface p-3.5 shadow-[var(--shadow-soft)] transition duration-200",
         overlay ? "shadow-[var(--shadow-pop)] rotate-2" : "hover:shadow-[var(--shadow-card)]"
       )}
     >
@@ -424,8 +446,8 @@ function LeadCard({ lead, dragHandle, overlay }) {
           <button
             {...dragHandle.attributes}
             {...dragHandle.listeners}
-            className="cursor-grab text-ink-soft/50 transition hover:text-ink-soft active:cursor-grabbing"
-            aria-label="Drag"
+            className="cursor-grab rounded-md p-1 text-ink-soft/60 transition hover:bg-surface-muted hover:text-ink-soft focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500/40 active:cursor-grabbing"
+            aria-label={`Drag ${lead.name}`}
           >
             <GripVertical className="h-4 w-4" />
           </button>
@@ -443,7 +465,7 @@ function LeadCard({ lead, dragHandle, overlay }) {
         <button
           onClick={suggest}
           disabled={suggesting}
-          className="mt-3 flex w-full items-center justify-center gap-1.5 rounded-xl bg-brand-50 py-1.5 text-xs font-medium text-brand-700 opacity-0 transition group-hover:opacity-100 hover:bg-brand-100 disabled:opacity-60"
+          className="mt-3 flex w-full items-center justify-center gap-1.5 rounded-xl bg-brand-50 py-2 text-xs font-medium text-brand-700 transition hover:bg-brand-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500/40 disabled:opacity-60 sm:py-1.5 sm:opacity-0 sm:group-hover:opacity-100 sm:group-focus-within:opacity-100"
         >
           <Sparkles className={cn("h-3.5 w-3.5", suggesting && "animate-pulse")} />
           {suggesting ? "Thinking…" : "AI suggest next step"}

@@ -1,9 +1,11 @@
 import { Routes, Route, Navigate } from "react-router-dom";
 import { AppLayout } from "./components/layout/AppLayout";
-import { ProtectedRoute } from "./components/layout/ProtectedRoute";
+import {
+  ProtectedRoute,
+  RoleRoute,
+} from "./components/layout/ProtectedRoute";
 
 import Login from "./pages/auth/Login";
-import Register from "./pages/auth/Register";
 import Dashboard from "./pages/Dashboard";
 import Leads from "./pages/Leads";
 import Contacts from "./pages/Contacts";
@@ -11,6 +13,26 @@ import Pipeline from "./pages/Pipeline";
 import Notes from "./pages/Notes";
 import Tasks from "./pages/Tasks";
 import Settings from "./pages/Settings";
+import Employees from "./pages/Employees";
+import Projects from "./pages/Projects";
+import ProjectTasks from "./pages/ProjectTasks";
+import EmployeeDashboard from "./pages/EmployeeDashboard";
+import MyProjects from "./pages/MyProjects";
+import MyTasks from "./pages/MyTasks";
+import EmployeeProfile from "./pages/EmployeeProfile";
+import { useAuth } from "./context/AuthContext";
+
+function HomePage() {
+  const { user } = useAuth();
+  return user?.role === "owner" ? <Dashboard /> : <EmployeeDashboard />;
+}
+
+const adminOnly = (page) => (
+  <RoleRoute roles={["owner"]}>{page}</RoleRoute>
+);
+const employeeOnly = (page) => (
+  <RoleRoute roles={["user"]}>{page}</RoleRoute>
+);
 
 /* Central route table. Auth routes are public; everything else is wrapped in
    the authenticated AppLayout behind <ProtectedRoute>. */
@@ -19,7 +41,7 @@ export default function App() {
     <Routes>
       {/* Public */}
       <Route path="/login" element={<Login />} />
-      <Route path="/register" element={<Register />} />
+      <Route path="/register" element={<Navigate to="/login" replace />} />
 
       {/* Private */}
       <Route
@@ -29,13 +51,20 @@ export default function App() {
           </ProtectedRoute>
         }
       >
-        <Route path="/" element={<Dashboard />} />
-        <Route path="/leads" element={<Leads />} />
-        <Route path="/contacts" element={<Contacts />} />
-        <Route path="/pipeline" element={<Pipeline />} />
-        <Route path="/notes" element={<Notes />} />
-        <Route path="/tasks" element={<Tasks />} />
-        <Route path="/settings" element={<Settings />} />
+        <Route path="/" element={<HomePage />} />
+        <Route path="/leads" element={adminOnly(<Leads />)} />
+        <Route path="/contacts" element={adminOnly(<Contacts />)} />
+        <Route path="/pipeline" element={adminOnly(<Pipeline />)} />
+        <Route path="/notes" element={adminOnly(<Notes />)} />
+        <Route path="/tasks" element={adminOnly(<Tasks />)} />
+        <Route path="/settings" element={adminOnly(<Settings />)} />
+        <Route path="/employees" element={adminOnly(<Employees />)} />
+        <Route path="/projects" element={adminOnly(<Projects />)} />
+        <Route path="/project-tasks" element={adminOnly(<ProjectTasks />)} />
+        <Route path="/my-dashboard" element={employeeOnly(<EmployeeDashboard />)} />
+        <Route path="/my-projects" element={employeeOnly(<MyProjects />)} />
+        <Route path="/my-tasks" element={employeeOnly(<MyTasks />)} />
+        <Route path="/profile" element={employeeOnly(<EmployeeProfile />)} />
       </Route>
 
       {/* Fallback */}

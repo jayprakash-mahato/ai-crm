@@ -18,14 +18,16 @@ const COLUMNS = [
   ["Updated At", "updatedAt"],
 ];
 
-const csvCell = (value) => {
+export const csvCell = (value) => {
   const text =
     value instanceof Date
       ? value.toISOString()
       : value === null || value === undefined
         ? ""
         : String(value);
-  const safeText = /^[=+\-@\t\r]/.test(text) ? `'${text}` : text;
+  const safeText = /^[\s\u0000-\u001f]*[=+\-@]/.test(text)
+    ? `'${text}`
+    : text;
   return `"${safeText.replace(/"/g, '""')}"`;
 };
 

@@ -1,4 +1,4 @@
-import { authenticateUser, registerAccount } from "../services/auth.service.js";
+import { authenticateUser } from "../services/auth.service.js";
 import {
   createRefreshSession,
   revokeAllUserSessions,
@@ -31,8 +31,10 @@ const sendSessionResponse = async (req, res, user, statusCode = 200) => {
 };
 
 export const register = asyncHandler(async (req, res) => {
-  const user = await registerAccount(req.body);
-  await sendSessionResponse(req, res, user, 201);
+  throw new ApiError(
+    403,
+    "Public registration is disabled. Ask an administrator to provision your account.",
+  );
 });
 
 export const login = asyncHandler(async (req, res) => {

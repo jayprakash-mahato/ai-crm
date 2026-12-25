@@ -1,6 +1,11 @@
 import mongoose from "mongoose";
 import { ApiError } from "../utils/ApiError.js";
 import { LEAD_STATUS } from "../models/Lead.js";
+import { PROJECT_PRIORITIES, PROJECT_STATUSES } from "../models/Project.js";
+import {
+  PROJECT_TASK_PRIORITIES,
+  PROJECT_TASK_STATUSES,
+} from "../models/ProjectTask.js";
 
 const isPlainObject = (value) =>
   value !== null && typeof value === "object" && !Array.isArray(value);
@@ -165,8 +170,12 @@ const emailRule = {
 const passwordRule = {
   type: "string",
   required: true,
-  minLength: 6,
+  minLength: 12,
   maxBytes: 72,
+};
+const loginPasswordRule = {
+  ...passwordRule,
+  minLength: 6,
 };
 const nameRule = {
   type: "string",
@@ -187,7 +196,7 @@ export const validateRegisterBody = validateBody({
 export const validateLoginBody = validateBody({
   fields: {
     email: emailRule,
-    password: passwordRule,
+    password: loginPasswordRule,
   },
 });
 
@@ -209,6 +218,125 @@ export const validateUpdateUserBody = validateBody({
   },
   partial: true,
 });
+
+export const validateCreateEmployeeBody = validateBody({
+  fields: {
+    name: nameRule,
+    email: emailRule,
+    password: passwordRule,
+    department: { type: "string", required: true, maxLength: 120 },
+    designation: { type: "string", required: true, maxLength: 120 },
+    profileImage: { type: "string", maxLength: 2048 },
+  },
+});
+
+export const validateUpdateEmployeeBody = validateBody({
+  fields: {
+    name: nameRule,
+    email: emailRule,
+    department: { type: "string", maxLength: 120 },
+    designation: { type: "string", maxLength: 120 },
+    profileImage: { type: "string", maxLength: 2048 },
+  },
+  partial: true,
+});
+
+export const validateEmployeeStatusBody = validateBody({
+  fields: {
+    isActive: { type: "boolean", required: true },
+  },
+});
+
+const uniqueObjectIds = (ids) =>
+  new Set(ids.map(String)).size === ids.length
+    ? undefined
+    : "Employee ids must be unique";
+const projectDateFields = {
+  startDate: { type: "date", required: true },
+  deadline: { type: "date", required: true },
+  name: { type: "string", required: true, minLength: 1, maxLength: 160 },
+  description: { type: "string", maxLength: 10000 },
+  priority: { type: "string", enum: PROJECT_PRIORITIES },
+  status: { type: "string", enum: PROJECT_STATUSES },
+  assignedEmployees: {
+    type: "array",
+    itemType: "objectId",
+    maxLength: 200,
+    validate: uniqueObjectIds,
+  },
+  budget: { type: "number", min: 0, nullable: true },
+};
+
+export const validateCreateProjectBody = validateBody({
+  fields: projectDateFields,
+});
+export const validateUpdateProjectBody = validateBody({
+  fields: projectDateFields,
+  partial: true,
+});
+
+export const validateProjectDateRange = (req, _res, next) => {
+  const { startDate, deadline } = req.body;
+  if (
+    startDate !== undefined &&
+    deadline !== undefined &&
+    new Date(startDate) > new Date(deadline)
+  ) {
+    return next(new ApiError(400, "Project deadline must be on or after start date"));
+  }
+  next();
+};
+
+const projectTaskFields = {
+  title: { type: "string", required: true, minLength: 1, maxLength: 200 },
+  description: { type: "string", maxLength: 10000 },
+  projectId: { type: "objectId", required: true },
+  assignedTo: { type: "objectId", required: true },
+  priority: { type: "string", enum: PROJECT_TASK_PRIORITIES },
+  status: { type: "string", enum: PROJECT_TASK_STATUSES },
+  startDate: { type: "date", required: true },
+  dueDate: { type: "date", required: true },
+  estimatedHours: { type: "number", min: 0, nullable: true },
+};
+
+export const validateCreateProjectTaskBody = validateBody({
+  fields: projectTaskFields,
+});
+export const validateUpdateProjectTaskBody = validateBody({
+  fields: projectTaskFields,
+  partial: true,
+});
+export const validateProjectTaskStatusBody = validateBody({
+  fields: {
+    status: {
+      type: "string",
+      required: true,
+      enum: PROJECT_TASK_STATUSES,
+    },
+  },
+});
+export const validateProjectTaskCommentBody = validateBody({
+  fields: {
+    content: {
+      type: "string",
+      required: true,
+      minLength: 1,
+      maxLength: 3000,
+    },
+  },
+});
+
+export const validateProjectTaskDateRange = (req, _res, next) => {
+  const { startDate, dueDate } = req.body;
+  if (
+    startDate !== undefined &&
+    dueDate !== undefined &&
+    new Date(startDate) > new Date(dueDate)
+  ) {
+    return next(new ApiError(400, "Task due date must be on or after start date"));
+  }
+  next();
+};
 
 export const validateObjectIdParam = (field = "id") => (req, _res, next) => {
   if (!mongoose.isValidObjectId(req.params[field])) {

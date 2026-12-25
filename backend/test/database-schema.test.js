@@ -43,6 +43,19 @@ test("regular users require their tenant owner id", async () => {
   });
 });
 
+test("user schema rejects passwords shorter than 12 characters", async () => {
+  const user = new User({
+    name: "Weak Password User",
+    email: "weak-password@example.com",
+    password: "Abc123",
+  });
+
+  await assert.rejects(user.validate(), (error) => {
+    assert.ok(error.errors.password);
+    return true;
+  });
+});
+
 test("CRM models require tenant and audit fields and enforce enums", async () => {
   const validLead = new Lead({
     ownerId,

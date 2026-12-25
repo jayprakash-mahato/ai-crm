@@ -1,7 +1,11 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { leadController } from "../controllers/resource.controllers.js";
-import { validateLeadReorderBody } from "../middleware/validation.middleware.js";
+import {
+  validateLeadReorderBody,
+  validateLoginBody,
+  validateRegisterBody,
+} from "../middleware/validation.middleware.js";
 import mongoose from "mongoose";
 
 const runMiddleware = (middleware, req) =>
@@ -51,4 +55,26 @@ test("lead reorder validation rejects duplicate ids and invalid ordering", async
     body: { updates: [{ id, status: "Qualified", order: 1 }] },
   });
   assert.equal(validError, undefined);
+});
+
+test("new passwords require 12 characters while existing shorter passwords can log in", async () => {
+  const credentials = {
+    name: "Test User",
+    email: "test@example.com",
+    password: "Abc123",
+  };
+  const registrationError = await runMiddleware(validateRegisterBody, {
+    body: credentials,
+  });
+  assert.equal(registrationError.statusCode, 400);
+  assert.ok(
+    registrationError.details.some(
+      (error) => error.field === "password" && error.message.includes("12"),
+    ),
+  );
+
+  const loginError = await runMiddleware(validateLoginBody, {
+    body: { email: credentials.email, password: credentials.password },
+  });
+  assert.equal(loginError, undefined);
 });

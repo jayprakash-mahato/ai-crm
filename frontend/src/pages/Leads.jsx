@@ -403,8 +403,13 @@ export default function Leads() {
         </div>
       ) : (
         <Card className="overflow-hidden">
-          <div className="overflow-x-auto">
-            <table className="w-full text-sm">
+          <div
+            className="overflow-x-auto focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-brand-500/40"
+            role="region"
+            aria-label="Leads table. Scroll horizontally to see all columns."
+            tabIndex={0}
+          >
+            <table className="w-full min-w-[760px] text-sm">
               <thead className="border-b border-line bg-surface-muted/40">
                 <tr className="text-left text-xs uppercase tracking-wide text-ink-soft">
                   {canDelete && (
@@ -435,8 +440,18 @@ export default function Leads() {
                     <tr
                       key={l._id}
                       onClick={() => setDrawerLead(l)}
+                      onKeyDown={(event) => {
+                        if (
+                          event.target === event.currentTarget &&
+                          (event.key === "Enter" || event.key === " ")
+                        ) {
+                          event.preventDefault();
+                          setDrawerLead(l);
+                        }
+                      }}
+                      tabIndex={0}
                       className={cn(
-                        "group cursor-pointer border-b border-line last:border-0 transition",
+                        "group cursor-pointer border-b border-line transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-brand-500 last:border-0",
                         isSel ? "bg-brand-50/50" : "hover:bg-surface-muted/50"
                       )}
                     >
