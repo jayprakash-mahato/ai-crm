@@ -12,6 +12,28 @@ if (!["strict", "lax", "none"].includes(refreshTokenSameSite)) {
   throw new Error("REFRESH_TOKEN_SAME_SITE must be strict, lax, or none");
 }
 
+const geminiRequestTimeoutMs = Number(
+  process.env.GEMINI_REQUEST_TIMEOUT_MS || 30000,
+);
+if (
+  !Number.isInteger(geminiRequestTimeoutMs) ||
+  geminiRequestTimeoutMs < 1000 ||
+  geminiRequestTimeoutMs > 120000
+) {
+  throw new Error("GEMINI_REQUEST_TIMEOUT_MS must be between 1000 and 120000");
+}
+
+const geminiMaxOutputTokens = Number(
+  process.env.GEMINI_MAX_OUTPUT_TOKENS || 1024,
+);
+if (
+  !Number.isInteger(geminiMaxOutputTokens) ||
+  geminiMaxOutputTokens < 1 ||
+  geminiMaxOutputTokens > 8192
+) {
+  throw new Error("GEMINI_MAX_OUTPUT_TOKENS must be between 1 and 8192");
+}
+
 export const env = Object.freeze({
   nodeEnv: process.env.NODE_ENV || "development",
   port,
@@ -21,6 +43,12 @@ export const env = Object.freeze({
   refreshTokenSameSite,
   confirmTenantMigration: process.env.CONFIRM_TENANT_MIGRATION,
   migrationOwnerEmail: process.env.MIGRATION_OWNER_EMAIL,
+  geminiApiKey: process.env.GEMINI_API_KEY?.trim() || null,
+  geminiModel: process.env.GEMINI_MODEL?.trim() || "gemini-3.8-flash",
+  geminiFallbackModel:
+    process.env.GEMINI_FALLBACK_MODEL?.trim() || "gemini-helium",
+  geminiRequestTimeoutMs,
+  geminiMaxOutputTokens,
 });
 
 export const requireJwtSecret = () => {

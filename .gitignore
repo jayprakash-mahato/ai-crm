@@ -7,8 +7,18 @@
 !.env.example
 
 # Build output
+build/
 dist/
 dist-ssr/
+
+# Test output
+coverage/
+
+# Runtime files and caches
+logs/
+.cache/
+.vite/
+.eslintcache
 
 # Logs
 *.log
@@ -22,3 +32,7 @@ pnpm-debug.log*
 !.vscode/extensions.json
 .idea/
 .DS_Store
+Thumbs.db
+Desktop.ini
+*.swp
+*~
