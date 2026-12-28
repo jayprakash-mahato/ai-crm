@@ -20,6 +20,10 @@ import EmployeeDashboard from "./pages/EmployeeDashboard";
 import MyProjects from "./pages/MyProjects";
 import MyTasks from "./pages/MyTasks";
 import EmployeeProfile from "./pages/EmployeeProfile";
+import Blogs from "./pages/Blogs";
+import BlogEditor from "./pages/BlogEditor";
+import BlogTaxonomy from "./pages/BlogTaxonomy";
+import BlogAnalytics from "./pages/BlogAnalytics";
 import { useAuth } from "./context/AuthContext";
 
 function HomePage() {
@@ -65,6 +69,31 @@ export default function App() {
         <Route path="/my-projects" element={employeeOnly(<MyProjects />)} />
         <Route path="/my-tasks" element={employeeOnly(<MyTasks />)} />
         <Route path="/profile" element={employeeOnly(<EmployeeProfile />)} />
+        <Route path="/blogs" element={adminOnly(<Blogs view="all" />)} />
+        <Route path="/blogs/mine" element={<Blogs view="mine" />} />
+        <Route path="/blogs/new" element={<BlogEditor />} />
+        <Route path="/blogs/:id/edit" element={<BlogEditor />} />
+        <Route path="/blogs/pending" element={<Blogs view="pending" />} />
+        <Route path="/blogs/published" element={<Blogs view="published" />} />
+        <Route path="/blogs/drafts" element={<Blogs view="drafts" />} />
+        <Route
+          path="/blogs/scheduled"
+          element={adminOnly(<Blogs view="scheduled" />)}
+        />
+        <Route path="/blogs/rejected" element={<Blogs view="rejected" />} />
+        <Route
+          path="/blogs/archived"
+          element={adminOnly(<Blogs view="archived" />)}
+        />
+        <Route
+          path="/blogs/categories"
+          element={adminOnly(<BlogTaxonomy type="categories" />)}
+        />
+        <Route
+          path="/blogs/tags"
+          element={adminOnly(<BlogTaxonomy type="tags" />)}
+        />
+        <Route path="/blogs/analytics" element={<BlogAnalytics />} />
       </Route>
 
       {/* Fallback */}

@@ -202,28 +202,24 @@ export const generateStructuredJson = async ({
   prompt,
   schema,
   systemInstruction,
+  maxOutputTokens = env.geminiMaxOutputTokens,
 }) => {
   const validate = compileResponseSchema(schema);
   const ai = getGeminiClient();
 
   const createInteraction = (model) =>
-    ai.interactions.create(
-      {
-        model,
-        input: prompt,
-        ...(systemInstruction ? { system_instruction: systemInstruction } : {}),
-        response_format: {
-          type: "text",
-          mime_type: "application/json",
-          schema,
-        },
-        generation_config: {
-          max_output_tokens: env.geminiMaxOutputTokens,
-        },
-        store: false,
+    ai.models.generateContent({
+      model,
+      contents: prompt,
+      ...(systemInstruction
+        ? { systemInstruction }
+        : {}),
+      config: {
+        responseMimeType: "application/json",
+        responseSchema: schema,
+        maxOutputTokens,
       },
-      { timeout_ms: env.geminiRequestTimeoutMs },
-    );
+    });
 
   let interaction;
   try {
@@ -245,10 +241,10 @@ export const generateStructuredJson = async ({
     try {
       interaction = await createInteraction(env.geminiFallbackModel);
     } catch (fallbackError) {
-        logProviderError(fallbackError, env.geminiFallbackModel);
+      logProviderError(fallbackError, env.geminiFallbackModel);
       throw mapGeminiProviderError(fallbackError);
     }
   }
 
-  return parseAndValidateResponse(interaction.output_text, validate);
+  return parseAndValidateResponse(interaction.text, validate);
 };

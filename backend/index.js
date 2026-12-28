@@ -3,13 +3,17 @@ import { pathToFileURL } from "node:url";
 import app from "./app.js";
 import { connectDB } from "./config/db.js";
 import { env, validateEnvironment } from "./config/env.js";
+import { startBlogScheduler } from "./services/blog-scheduler.service.js";
 
 export const startServer = async () => {
   validateEnvironment();
   await connectDB();
-  return app.listen(env.port, () => {
+  const server = app.listen(env.port, () => {
     console.log(`Server is running on port ${env.port}`);
   });
+  const stopBlogScheduler = startBlogScheduler();
+  server.once("close", stopBlogScheduler);
+  return server;
 };
 
 const isEntrypoint =

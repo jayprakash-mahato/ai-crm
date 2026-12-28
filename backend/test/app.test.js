@@ -61,6 +61,10 @@ test("HTTP routes use the standard success and error envelopes", async () => {
       ["/api/admin/project-tasks", "POST"],
       ["/api/projects", "GET"],
       ["/api/project-tasks", "GET"],
+      ["/api/blogs", "GET"],
+      ["/api/blogs/analytics", "GET"],
+      ["/api/blogs/categories", "GET"],
+      ["/api/blogs/tags", "GET"],
     ]) {
       const response = await fetch(`${baseUrl}${path}`, { method });
       assert.equal(response.status, 401, `${method} ${path} must require authentication`);
