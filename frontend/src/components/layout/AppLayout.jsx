@@ -5,6 +5,46 @@ import { Sidebar } from "./Sidebar";
 
 export function AppLayout() {
   const [mobileOpen, setMobileOpen] = useState(false);
+  const [blogEditorDirty, setBlogEditorDirty] = useState(false);
+
+  useEffect(() => {
+    const updateDirtyState = (event) => {
+      setBlogEditorDirty(Boolean(event.detail?.dirty));
+    };
+    window.addEventListener("blog-editor-unsaved-change", updateDirtyState);
+    return () =>
+      window.removeEventListener("blog-editor-unsaved-change", updateDirtyState);
+  }, []);
+
+  const guardUnsavedNavigation = (event) => {
+    if (
+      !blogEditorDirty ||
+      event.defaultPrevented ||
+      event.button !== 0 ||
+      event.metaKey ||
+      event.ctrlKey ||
+      event.shiftKey ||
+      event.altKey
+    ) {
+      return;
+    }
+    const anchor = event.target.closest?.("a[href]");
+    if (!anchor || anchor.target === "_blank" || anchor.hasAttribute("download")) {
+      return;
+    }
+    const targetUrl = new URL(anchor.href, window.location.href);
+    const currentUrl = new URL(window.location.href);
+    if (
+      targetUrl.origin === currentUrl.origin &&
+      (targetUrl.pathname !== currentUrl.pathname ||
+        targetUrl.search !== currentUrl.search)
+    ) {
+      if (!window.confirm("You have unsaved changes. Leave this editor?")) {
+        event.preventDefault();
+        event.stopPropagation();
+      }
+    }
+  };
 
   useEffect(() => {
     if (!mobileOpen) return undefined;
@@ -20,7 +60,10 @@ export function AppLayout() {
   }, [mobileOpen]);
 
   return (
-    <div className="flex h-dvh overflow-hidden bg-canvas">
+    <div
+      className="flex h-dvh overflow-hidden bg-canvas"
+      onClickCapture={guardUnsavedNavigation}
+    >
       <div className="hidden h-full shrink-0 lg:block">
         <Sidebar className="w-64" />
       </div>
@@ -41,7 +84,7 @@ export function AppLayout() {
             className="absolute left-0 top-0 h-full animate-[slidein_.25s_ease]"
           >
             <Sidebar
-              className="w-[min(18rem,calc(100vw_-_3rem))]"
+              className="w-[min(18rem,calc(100vw-3rem))]"
               onNavigate={() => setMobileOpen(false)}
             />
           </div>
@@ -56,7 +99,7 @@ export function AppLayout() {
           />
         </div>
         <main className="min-h-0 flex-1 overflow-y-auto px-4 py-5 sm:px-6 sm:py-7 lg:px-8">
-          <div className="mx-auto max-w-[1440px]">
+          <div className="mx-auto max-w-360">
             <Outlet />
           </div>
         </main>

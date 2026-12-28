@@ -103,6 +103,37 @@ export const employeesApi = {
     api.patch(`/admin/employees/${id}/status`, { isActive }),
 };
 
+export const blogApi = {
+  list: (params = {}) => api.get("/blogs", { params }),
+  get: (id) => api.get(`/blogs/${id}`),
+  create: (data) => api.post("/blogs", data),
+  update: (id, data) => api.patch(`/blogs/${id}`, data),
+  remove: (id) => api.delete(`/blogs/${id}`),
+  submit: (id) => api.post(`/blogs/${id}/submit`),
+  approve: (id) => api.post(`/blogs/${id}/approve`),
+  reject: (id, reviewComment) =>
+    api.post(`/blogs/${id}/reject`, { reviewComment }),
+  publish: (id) => api.post(`/blogs/${id}/publish`),
+  unpublish: (id) => api.post(`/blogs/${id}/unpublish`),
+  schedule: (id, scheduledAt) =>
+    api.post(`/blogs/${id}/schedule`, { scheduledAt }),
+  cancelSchedule: (id) => api.post(`/blogs/${id}/cancel-schedule`),
+  archive: (id) => api.post(`/blogs/${id}/archive`),
+  restore: (id) => api.post(`/blogs/${id}/restore`),
+  analytics: () => api.get("/blogs/analytics"),
+  categories: (params = {}) => api.get("/blogs/categories", { params }),
+  categoriesAll: (params = {}) =>
+    listAllPages(blogApi.categories, "categories", params),
+  createCategory: (data) => api.post("/blogs/categories", data),
+  updateCategory: (id, data) => api.patch(`/blogs/categories/${id}`, data),
+  removeCategory: (id) => api.delete(`/blogs/categories/${id}`),
+  tags: (params = {}) => api.get("/blogs/tags", { params }),
+  tagsAll: (params = {}) => listAllPages(blogApi.tags, "tags", params),
+  createTag: (data) => api.post("/blogs/tags", data),
+  updateTag: (id, data) => api.patch(`/blogs/tags/${id}`, data),
+  removeTag: (id) => api.delete(`/blogs/tags/${id}`),
+};
+
 export const projectsApi = {
   list: (params = {}) => api.get("/projects", { params }),
   listAll: (params = {}) => listAllPages(projectsApi.list, "projects", params),

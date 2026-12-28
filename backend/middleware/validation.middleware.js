@@ -118,6 +118,11 @@ export const validateBody = ({ fields, allowUnknown = false, partial = false }) 
     next();
   };
 
+export const validateOptionalEmptyBody = (req, res, next) => {
+  if (req.body === undefined) return next();
+  return validateBody({ fields: {} })(req, res, next);
+};
+
 const modelFieldRule = (path) => {
   let type = path.instance.toLowerCase();
   let itemType;
@@ -228,6 +233,99 @@ export const validateCreateEmployeeBody = validateBody({
     designation: { type: "string", required: true, maxLength: 120 },
     profileImage: { type: "string", maxLength: 2048 },
   },
+});
+
+const blogPostFields = {
+  title: {
+    type: "string",
+    required: true,
+    minLength: 1,
+    maxLength: 200,
+  },
+  slug: {
+    type: "string",
+    minLength: 1,
+    maxLength: 200,
+    pattern: /^[a-z0-9]+(?:-[a-z0-9]+)*$/i,
+  },
+  description: { type: "string", maxLength: 1000 },
+  content: {
+    type: "string",
+    required: true,
+    minLength: 1,
+    maxLength: 200000,
+  },
+  featuredImage: { type: "string", maxLength: 2048 },
+  category: { type: "objectId", required: true },
+  tags: {
+    type: "array",
+    itemType: "objectId",
+    maxLength: 50,
+    validate(tags) {
+      return new Set(tags.map(String)).size === tags.length
+        ? undefined
+        : "Blog tag ids must be unique";
+    },
+  },
+};
+
+export const validateBlogCreateBody = validateBody({
+  fields: blogPostFields,
+});
+export const validateBlogUpdateBody = validateBody({
+  fields: {
+    ...blogPostFields,
+    title: { ...blogPostFields.title, required: false },
+    content: { ...blogPostFields.content, required: false },
+    category: { ...blogPostFields.category, required: false },
+  },
+  partial: true,
+});
+export const validateBlogRejectBody = validateBody({
+  fields: {
+    reviewComment: {
+      type: "string",
+      required: true,
+      minLength: 1,
+      maxLength: 2000,
+    },
+  },
+});
+export const validateBlogScheduleBody = validateBody({
+  fields: {
+    scheduledAt: { type: "date", required: true },
+  },
+});
+
+const blogTaxonomyFields = (nameMaxLength) => ({
+  name: {
+    type: "string",
+    required: true,
+    minLength: 1,
+    maxLength: nameMaxLength,
+  },
+  slug: {
+    type: "string",
+    minLength: 1,
+    maxLength: 160,
+    pattern: /^[a-z0-9]+(?:-[a-z0-9]+)*$/i,
+  },
+  description: { type: "string", maxLength: 1000 },
+});
+
+export const validateCreateBlogCategoryBody = validateBody({
+  fields: blogTaxonomyFields(120),
+});
+export const validateUpdateBlogCategoryBody = validateBody({
+  fields: blogTaxonomyFields(120),
+  partial: true,
+});
+export const validateCreateBlogTagBody = validateBody({
+  fields: blogTaxonomyFields(80),
+});
+export const validateUpdateBlogTagBody = validateBody({
+  fields: blogTaxonomyFields(80),
+  partial: true,
 });
 
 export const validateUpdateEmployeeBody = validateBody({

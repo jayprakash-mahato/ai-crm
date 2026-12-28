@@ -8,6 +8,7 @@ import adminRoutes from "./routes/admin.routes.js";
 import aiRoutes from "./routes/ai.routes.js";
 import analyticsRoutes from "./routes/analytics.routes.js";
 import authRoutes from "./routes/auth.routes.js";
+import blogRoutes from "./routes/blog.routes.js";
 import contactRoutes from "./routes/contact.routes.js";
 import leadRoutes from "./routes/lead.routes.js";
 import noteRoutes from "./routes/note.routes.js";
@@ -37,6 +38,7 @@ app.get("/api/health", (_req, res) =>
   sendSuccess(res, { status: "ok", service: "TTP CRM API" }),
 );
 app.use("/api/auth", authRoutes);
+app.use("/api/blogs", blogRoutes);
 app.use("/api/leads", leadRoutes);
 app.use("/api/contacts", contactRoutes);
 app.use("/api/notes", noteRoutes);

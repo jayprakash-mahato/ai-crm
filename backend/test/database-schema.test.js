@@ -8,6 +8,9 @@ import { Note } from "../models/Note.js";
 import { RefreshToken } from "../models/RefreshToken.js";
 import { Task, TASK_STATUSES } from "../models/Task.js";
 import { User } from "../models/User.js";
+import { BlogPost, BLOG_POST_STATUSES } from "../models/BlogPost.js";
+import { BlogCategory } from "../models/BlogCategory.js";
+import { BlogTag } from "../models/BlogTag.js";
 import activityRoutes from "../routes/activity.routes.js";
 
 const ownerId = new mongoose.Types.ObjectId();
@@ -107,6 +110,107 @@ test("tenant-owned collections have owner-prefixed indexes", () => {
   assert.ok(
     RefreshToken.schema.indexes().some(
       ([keys, options]) => keys.expiresAt === 1 && options.expireAfterSeconds === 0,
+    ),
+  );
+});
+
+test("blog models use tenant-scoped slugs and valid relationships", async () => {
+  const category = new BlogCategory({
+    ownerId,
+    name: "CRM News",
+  });
+  await category.validate();
+  assert.equal(category.slug, "crm-news");
+
+  const tag = new BlogTag({
+    ownerId,
+    name: "Customer Success",
+  });
+  await tag.validate();
+  assert.equal(tag.slug, "customer-success");
+
+  const post = new BlogPost({
+    ownerId,
+    createdBy: ownerId,
+    updatedBy: ownerId,
+    author: ownerId,
+    category: category._id,
+    tags: [tag._id],
+    title: "My First CRM Post",
+    description: "A short post description",
+    content: "<p>One two three four five.</p>",
+  });
+  await post.validate();
+
+  assert.equal(post.slug, "my-first-crm-post");
+  assert.equal(post.status, "Draft");
+  assert.equal(post.wordCount, 5);
+  assert.equal(post.readingTime, 1);
+  assert.equal(post.statusHistory.length, 1);
+  assert.equal(post.statusHistory[0].status, "Draft");
+  assert.deepEqual(BLOG_POST_STATUSES, [
+    "Draft",
+    "Pending Review",
+    "Approved",
+    "Published",
+    "Rejected",
+    "Scheduled",
+    "Archived",
+  ]);
+
+  await assert.rejects(
+    new BlogPost({
+      ownerId,
+      createdBy: ownerId,
+      updatedBy: ownerId,
+      author: ownerId,
+      category: category._id,
+      title: "Invalid status",
+      content: "Content",
+      status: "Unknown",
+    }).validate(),
+    /`Unknown` is not a valid enum value/,
+  );
+
+  assert.ok(
+    BlogPost.schema.indexes().some(
+      ([keys, options]) => keys.ownerId === 1 && keys.slug === 1 && options.unique === true,
+    ),
+  );
+  assert.ok(
+    BlogPost.schema.indexes().some(
+      ([keys]) =>
+        keys.status === 1 &&
+        keys.scheduledAt === 1 &&
+        keys._id === 1,
+    ),
+  );
+  assert.ok(
+    BlogCategory.schema.indexes().some(
+      ([keys, options]) => keys.ownerId === 1 && keys.slug === 1 && options.unique === true,
+    ),
+  );
+  assert.ok(
+    BlogCategory.schema.indexes().some(
+      ([keys, options]) =>
+        keys.ownerId === 1 &&
+        keys.name === 1 &&
+        options.unique === true &&
+        options.collation?.strength === 2,
+    ),
+  );
+  assert.ok(
+    BlogTag.schema.indexes().some(
+      ([keys, options]) => keys.ownerId === 1 && keys.slug === 1 && options.unique === true,
+    ),
+  );
+  assert.ok(
+    BlogTag.schema.indexes().some(
+      ([keys, options]) =>
+        keys.ownerId === 1 &&
+        keys.name === 1 &&
+        options.unique === true &&
+        options.collation?.strength === 2,
     ),
   );
 });

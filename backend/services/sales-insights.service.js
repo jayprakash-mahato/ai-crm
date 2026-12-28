@@ -269,6 +269,7 @@ export const generateSalesInsights = async (ownerId) => {
       systemInstruction: SALES_INSIGHTS_SYSTEM_INSTRUCTION,
       prompt: `Analyze these aggregated workspace CRM metrics. Do not infer metrics that are absent:\n${JSON.stringify(metrics)}`,
       schema: SALES_INSIGHTS_SCHEMA,
+      maxOutputTokens: 2048,
     });
     insightCache.set(cacheKey, {
       result,
